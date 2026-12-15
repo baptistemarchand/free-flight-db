@@ -12,7 +12,7 @@
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-    "check:processor": "tsc -p workers/processor",
+    "check:processor": "tsc -p workers/processor && tsc -p workers/migrate-ids",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "import:igc": "tsx scripts/import-igc.ts",

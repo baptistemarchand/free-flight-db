@@ -1,0 +1,24 @@
+# One-off: gives every flight uploaded before migration 0013 a short random id and a
+# track_hash. See src/index.ts for what it does and how to run it. Delete the deployed
+# Worker, then this folder, once it logs that it is done.
+name = "open-igc-migrate-ids"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+# Same resources as the app (../../wrangler.toml).
+[[d1_databases]]
+binding = "DB"
+database_name = "open-igc-db"
+database_id = "0b6f991e-6fb8-4fbc-90fb-600aa020f175"
+migrations_dir = "../../migrations"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "open-igc"
+
+[limits]
+# Two R2 calls per flight and about a thousand flights per run.
+subrequests = 10000
+
+[triggers]
+crons = ["* * * * *"]
