@@ -258,7 +258,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
     </thead>
     <tbody class="[&_td]:border-b [&_td]:border-gray-100 [&_td]:px-2.5 [&_td]:py-1.5">
       <tr><td><code>201</code></td><td>Flight added</td></tr>
-      <tr><td><code>200</code></td><td>Duplicate — this track was already stored</td></tr>
+      <tr><td><code>409</code></td><td>Duplicate — already stored, see <code>id</code> and <code>url</code></td></tr>
       <tr><td><code>400</code></td><td>Empty body or not a valid IGC track (see <code>error</code>)</td></tr>
     </tbody>
   </table>
@@ -266,8 +266,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
 
 <p class="my-4 leading-relaxed">
   On success the response is the full flight object — every field listed above, as with
-  <code class="font-mono">?fields=all</code> — plus a <code class="font-mono">status</code> field of
-  <code class="font-mono">"added"</code> or <code class="font-mono">"duplicate"</code>. There is no
+  <code class="font-mono">?fields=all</code>. There is no
   <code class="font-mono">fields</code> param here; it's a single row, so it's always sent in full.
 </p>
 
@@ -276,7 +275,6 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
 <pre class="my-5 overflow-x-auto rounded-lg border border-gray-200 bg-gray-50 p-5"><code
     class="font-mono text-sm whitespace-pre"
     >{`{
-  "status": "added",
   "id": "7k2m9xqd",
   "flight_date": "2024-06-15",
   "pilot_name": "Jane Doe",
