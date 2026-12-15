@@ -11,8 +11,9 @@ const IDENTIFYING_HEADERS = new Set(['PLT', 'CM2', 'GID', 'CID']);
  * Remove identifying header values from raw IGC text while keeping the file
  * structurally valid: the record key is preserved and only its value is blanked
  * (`HFPLTPILOTINCHARGE:John Doe` → `HFPLTPILOTINCHARGE:`). Line endings are
- * preserved byte-for-byte, so only the targeted lines change. Used both to build
- * the anonymized file that gets stored and to compute a name-independent id.
+ * preserved byte-for-byte, so only the targeted lines change. Its output is what the
+ * flight id hashes, so changing it changes every id; it is not enough to anonymize a
+ * file (see `anonymizeIgc`).
  */
 export function stripIdentifyingHeaders(text: string): string {
   // Identifying H-records live only in the header block, which always precedes the
@@ -39,4 +40,26 @@ export function stripIdentifyingHeaders(text: string): string {
     .join('\n');
 
   return strippedHead + tail;
+}
+
+/**
+ * Remove everything known to identify the pilot, for the file stored by an anonymous
+ * upload. On top of the headers above (here in the whole file, not just the head):
+ *
+ * - `L` comments: instruments put pilot profiles, phone ids and copies of the pilot
+ *   header in them, sometimes base64-encoded, so they can't be filtered by content.
+ * - `A` record: cut to the manufacturer code, since the serial number links every
+ *   flight of one device. Aircotec writes it in a header instead (`HFGPS:… SN:1234`).
+ * - `G` signature: it covers the original headers, so anyone can test a guessed name by
+ *   putting it back and checking whether the signature validates.
+ *
+ * Never compute an id from the result: ids come from `stripIdentifyingHeaders`, and
+ * changing their input would break dedup against every stored flight.
+ */
+export function anonymizeIgc(text: string): string {
+  return text
+    .replace(/^[ \t\uFEFF]*[LG][^\r\n]*(?:\r\n|\r|\n)?/gm, '')
+    .replace(/^([ \t\uFEFF]*A[^\r\n]{0,3})[^\r\n]*/gm, '$1')
+    .replace(/^([ \t\uFEFF]*H[^\r\n](?:PLT|CM2|GID|CID))(?:([^:\r\n]*:)[^\r\n]*|[^\r\n]*)/gm, '$1$2')
+    .replace(/^([ \t\uFEFF]*H[^\r\n]*\bSN:)[^\r\n]*/gm, '$1');
 }

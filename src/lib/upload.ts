@@ -1,6 +1,12 @@
 import type { D1Database, Queue, R2Bucket } from '@cloudflare/workers-types';
 import { deleteFlight, getFlight, insertFlight, type NewFlight } from '$lib/db';
-import { checkClaimedMetadata, extractMetadata, stripIdentifyingHeaders, type ExtractResult } from '$lib/igc';
+import {
+  anonymizeIgc,
+  checkClaimedMetadata,
+  extractMetadata,
+  stripIdentifyingHeaders,
+  type ExtractResult,
+} from '$lib/igc';
 import { gunzipCapped, gzip, isGzip } from '$lib/gzip';
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB — IGC files are small
@@ -24,7 +30,7 @@ export interface IngestEnv {
 }
 
 export interface IngestOptions {
-  /** Strip identifying headers before storing and list the pilot as "Anonymous". */
+  /** Store the output of `anonymizeIgc` instead of the file and list the pilot as "Anonymous". */
   anonymous: boolean;
   /** Upload time, epoch seconds — passed in so a batch shares one timestamp. */
   uploadedAt: number;
@@ -60,6 +66,7 @@ export type IngestResult =
  * page compresses in the browser and the Worker only inflates — several times cheaper —
  * then stores the client's gzip untouched. That is safe because inflating it is what
  * produced the text we validated and hashed: the stored bytes can't differ from it.
+ * Anonymous uploads are the exception: the stored file is rewritten and gzipped here.
  */
 export async function ingestIgc(env: IngestEnv, body: ArrayBuffer, opts: IngestOptions): Promise<IngestResult> {
   const tooLarge = { ok: false, error: 'File too large (max 5 MB).' } as const;
@@ -85,13 +92,10 @@ export async function ingestIgc(env: IngestEnv, body: ArrayBuffer, opts: IngestO
 
   // The id ignores identifying header fields, so the same track dedups to one flight
   // whether or not it was uploaded anonymously.
-  const scrubbedText = stripIdentifyingHeaders(text);
-  const scrubbed = new TextEncoder().encode(scrubbedText).buffer;
-  const id = await sha256Hex(scrubbed);
-  // An anonymous file the page already stripped needs no rewrite, which is what lets
-  // anonymous uploads keep the client's gzip too. Re-stripping is the check: never trust
-  // the client to have done it.
-  const storeBuf = opts.anonymous && scrubbedText !== text ? scrubbed : buf;
+  const id = await sha256Hex(new TextEncoder().encode(stripIdentifyingHeaders(text)).buffer);
+  // Anonymizing has to happen here rather than in the page: the id needs the comments,
+  // serial and signature that it removes, and a client-supplied id can't be trusted.
+  const storeBuf = opts.anonymous ? new TextEncoder().encode(anonymizeIgc(text)).buffer : buf;
   const gz = clientGzip && storeBuf === buf ? clientGzip : await gzip(storeBuf);
 
   // Checked before the R2 put: the object key is the id, so storing first would let a

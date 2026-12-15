@@ -1,8 +1,7 @@
 import IGCParser from 'igc-parser';
 import tzlookup from 'tz-lookup';
 
-// Lives in its own module so the browser can strip headers without bundling the parser.
-export { stripIdentifyingHeaders } from './anonymize';
+export { anonymizeIgc, stripIdentifyingHeaders } from './anonymize';
 
 /** Metadata extracted from an IGC file, ready to insert into D1 (minus id/size/uploaded_at). */
 export interface FlightMetadata {

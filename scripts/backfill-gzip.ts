@@ -21,10 +21,10 @@
  *
  * Named vs anonymous (fast path only; the fallback path has no local original to
  * choose between, so it just re-gzips whatever's already stored, headers and all):
- * `pilot_name === 'Anonymous'` means the row is stored with identifying headers
- * stripped (see src/lib/upload.ts / CLAUDE.md). `upsertFlight` always writes the D1
- * row and the R2 object together, so pilot_name is always in sync with what's
- * actually in R2 right now, regardless of this flight's upload history.
+ * `pilot_name === 'Anonymous'` means the file is stored anonymized (see
+ * src/lib/upload.ts / CLAUDE.md). `upsertFlight` always writes the D1 row and the R2
+ * object together, so pilot_name is always in sync with what's actually in R2 right
+ * now, regardless of this flight's upload history.
  *
  * No reliable "already gzip?" check exists through the account API (see
  * cf-api.ts's r2Get doc comment: fetch auto-decodes, and Cloudflare's edge also
@@ -42,7 +42,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { stripIdentifyingHeaders } from '../src/lib/igc.ts';
+import { anonymizeIgc } from '../src/lib/igc.ts';
 import {
   D1_DATABASE_ID,
   R2_BUCKET,
@@ -116,11 +116,11 @@ async function fetchAllRows(creds: Creds, limit: number | null): Promise<Row[]> 
 }
 
 /** Fast-path bytes to store: the local gzip file as-is, unless anonymizing requires
- * blanking header values first (which the source file's own bytes don't have). */
+ * rewriting it first. */
 function fastPathBytes(gzBytes: Buffer, anonymous: boolean): Buffer {
   if (!anonymous) return gzBytes;
   const text = new TextDecoder().decode(gunzipSync(gzBytes));
-  return gzipSync(new TextEncoder().encode(stripIdentifyingHeaders(text)));
+  return gzipSync(new TextEncoder().encode(anonymizeIgc(text)));
 }
 
 async function main() {

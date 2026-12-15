@@ -229,9 +229,9 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
 </p>
 
 <p class="my-4 leading-relaxed">
-  Add <code class="font-mono">?anonymous=1</code> to strip identifying headers (pilot, crew, glider registration,
-  competition id) before storing and list the pilot as
-  <code class="font-mono">Anonymous</code>.
+  Add <code class="font-mono">?anonymous=1</code> to list the pilot as
+  <code class="font-mono">Anonymous</code> and remove identifying details from the stored file: pilot, crew, glider registration
+  and competition id headers, instrument serial number, comments and signature. The GPS track is kept as is.
 </p>
 
 <h3 class="mt-8 mb-3 text-base font-semibold">Example</h3>

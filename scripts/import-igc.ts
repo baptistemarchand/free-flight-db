@@ -4,9 +4,9 @@
  * limits 503 under load, see scripts/upload-igc.sh).
  *
  * Parsing/validation/hashing run locally and MUST match the Worker exactly, so we
- * reuse the repo's own `extractMetadata` + `stripIdentifyingHeaders` verbatim and
- * reproduce the ingest orchestration from src/lib/upload.ts (`ingestIgc`) and the
- * insert SQL from src/lib/db.ts (`insertFlight`). Rows land unprocessed
+ * reuse the repo's own `extractMetadata`, `stripIdentifyingHeaders` (id) and
+ * `anonymizeIgc` (stored bytes) verbatim, and reproduce the ingest orchestration from
+ * src/lib/upload.ts (`ingestIgc`) and the insert SQL from src/lib/db.ts (`insertFlight`). Rows land unprocessed
  * (`processed_at IS NULL`), and workers/processor's cron queues them for glitch checks
  * and XC scores; nothing is enqueued from here. The id is the SHA-256 of the
  * identifier-stripped bytes, so dedup is name-independent.
@@ -15,8 +15,8 @@
  * (matching what the Worker now stores in R2 — see src/lib/upload.ts). They're
  * gunzipped in memory just to parse/hash/strip headers; for a `--named` import the
  * original gzip bytes are uploaded unchanged (no recompression). Anonymous imports
- * (the default, i.e. without `--named`) recompress instead, because blanking the
- * identifying headers changes the bytes that need to end up in R2.
+ * (the default, i.e. without `--named`) recompress instead, because
+ * anonymizing changes the bytes that need to end up in R2.
  *
  * Usage:
  *   npx tsx scripts/import-igc.ts <dir> [--named] [--recursive] \
@@ -28,7 +28,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { extractMetadata, stripIdentifyingHeaders, type FlightMetadata } from '../src/lib/igc.ts';
+import { anonymizeIgc, extractMetadata, stripIdentifyingHeaders, type FlightMetadata } from '../src/lib/igc.ts';
 import { D1_DATABASE_ID, R2_BUCKET, loadEnvFile, d1Query, r2PutGzip, runPool, type Creds } from './lib/cf-api.ts';
 import { sha256Hex, findIgcFiles } from './lib/local-igc.ts';
 
@@ -161,13 +161,12 @@ async function main() {
         return;
       }
 
-      const scrubbed = new TextEncoder().encode(stripIdentifyingHeaders(text));
-      const id = sha256Hex(scrubbed);
+      const id = sha256Hex(new TextEncoder().encode(stripIdentifyingHeaders(text)));
       // Named: upload the original gzip bytes as-is, no recompression. Anonymous:
-      // the stored bytes must differ from the source file (headers blanked), so
-      // there's no "as is" option — gzip the scrubbed text instead.
-      const storeBuf = anonymous ? gzipSync(scrubbed) : gzBytes;
-      const size_bytes = anonymous ? scrubbed.byteLength : bytes.byteLength;
+      // the stored bytes differ from the source file, so gzip the anonymized text.
+      const anonymized = anonymous ? new TextEncoder().encode(anonymizeIgc(text)) : null;
+      const storeBuf = anonymized ? gzipSync(anonymized) : gzBytes;
+      const size_bytes = (anonymized ?? bytes).byteLength;
 
       // check-and-claim must be synchronous (no await between) to avoid a race.
       if (known.has(id)) {

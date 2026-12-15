@@ -3,7 +3,6 @@
   import { isZip, listZipEntries } from '$lib/zip';
   import { gunzipCapped, gzip, isGzip } from '$lib/gzip';
   import { extractMetadata, METADATA_HEADER } from '$lib/igc';
-  import { stripIdentifyingHeaders } from '$lib/anonymize';
 
   let { form }: PageProps = $props();
 
@@ -62,7 +61,7 @@
       };
     }
 
-    const prepared = await prepare(body, anonymous);
+    const prepared = await prepare(body);
     if ('error' in prepared) return { name: file.name, status: 'error', error: prepared.error };
 
     let res: Response;
@@ -102,12 +101,11 @@
    * much. So the page parses (same `extractMetadata` as the server) and sends the result
    * in a header, and gzips the body; the Worker only inflates, hashes and shape-checks.
    * Glitch checks are not part of this: they run later, in workers/processor.
-   * Anonymous files are stripped first so the stored gzip can be ours; the Worker
-   * re-strips to check. A file that fails to parse is reported without a request.
+   * Anonymous files are sent unmodified: the Worker needs the original to compute the id
+   * before anonymizing. A file that fails to parse is reported without a request.
    */
   async function prepare(
     buf: ArrayBuffer,
-    anonymous: boolean,
   ): Promise<{ body: ArrayBuffer; headers: Record<string, string> } | { error: string }> {
     if (isGzip(buf)) {
       const inflated = await gunzipCapped(buf, MAX_UPLOAD_BYTES).catch(() => null);
@@ -119,10 +117,6 @@
     if (!parsed.ok) return { error: parsed.error };
     const headers = { [METADATA_HEADER]: encodeURIComponent(JSON.stringify(parsed.meta)) };
 
-    if (anonymous) {
-      const stripped = stripIdentifyingHeaders(text);
-      if (stripped !== text) buf = new TextEncoder().encode(stripped).buffer;
-    }
     try {
       return { body: await gzip(buf), headers };
     } catch (err) {
@@ -263,7 +257,7 @@
 <form
   method="POST"
   enctype="multipart/form-data"
-  class="flex w-max flex-col items-start gap-4 rounded-lg border border-gray-200 p-5"
+  class="flex w-max max-w-full flex-col items-start gap-4 rounded-lg border border-gray-200 p-5"
   onsubmit={handleSubmit}
 >
   <input
@@ -283,8 +277,9 @@
   <label class="flex items-start gap-2 text-sm text-gray-600">
     <input type="checkbox" name="anonymous" class="mt-0.5" />
     <span>
-      Upload anonymously — remove the pilot and other identifying details from the file, and list it as
-      &ldquo;Anonymous&rdquo;.
+      Upload anonymously — list the pilot as &ldquo;Anonymous&rdquo; and remove names, glider registration, instrument
+      serial number, comments and signature from the file. The GPS track stays public, and may be enough to recognize
+      you.
     </span>
   </label>
 

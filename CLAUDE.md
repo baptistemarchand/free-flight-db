@@ -39,7 +39,7 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
 
 ## Data model / invariants (don't break these)
 
-- **`id` = SHA-256 hex of the _identifier-stripped_ bytes**, not the raw file bytes.
+- **`id` = SHA-256 hex of the uploaded file's _identifier-stripped_ bytes**, not the raw file bytes.
   (The migration/README comments saying "hash of the file bytes" are imprecise.) This
   makes dedup name-independent: the same track uploaded named vs. anonymous → one id.
   `id` is also the R2 object key (`{id}.igc`) and the D1 primary key.
@@ -68,10 +68,20 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
   - **One flight per invocation** (`max_batch_size = 1`), processed synchronously: the
     solver's module state (below) must not interleave, and a CPU-limit kill then only
     retries that flight.
-- **Anonymity**: `stripIdentifyingHeaders` blanks the _values_ of H-records
-  PLT/CM2/GID/CID (keeps them structurally valid); glider _type_ GTY is kept on purpose
-  (searchable, not identifying). When `anonymous`, the stripped bytes are stored and
-  `pilot_name` is set to `"Anonymous"`.
+- **Anonymity uses two functions, don't merge them** (both in `src/lib/anonymize.ts`):
+  - `stripIdentifyingHeaders` blanks the _values_ of H-records PLT/CM2/GID/CID. It is the
+    **id's input only**: any change to it changes every id and breaks dedup.
+  - `anonymizeIgc` produces the **stored bytes** of an anonymous upload. On top of those
+    headers it drops every `L` comment (Stodeus encodes a pilot profile with the full
+    name, XCTrack the phone's Android id, others copy the pilot header), cuts the `A`
+    record to the manufacturer code (a serial links all flights of one device), and
+    drops the `G` signature (put a guessed name back, and a valid signature confirms it).
+    Glider _type_ GTY is kept on purpose (searchable, not identifying). `pilot_name` is
+    set to `"Anonymous"`.
+  - So an anonymous flight's id is **not** the hash of its stored file: never recompute an
+    id from R2 bytes. It also means a downloaded anonymous file, uploaded again, isn't
+    recognized as a duplicate.
+  - Files stored anonymously before `anonymizeIgc` existed only had the headers blanked.
 - **Metadata is parsed once, at upload** (`extractMetadata` in `src/lib/igc.ts`, via
   `igc-parser`) — in the **browser** for the upload page, on the Worker for API and
   no-JS uploads (see the trusted-metadata invariant below). Track points are never stored — D1 holds only the metadata columns
@@ -266,7 +276,7 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   and browsers decode this transparently; `curl`/`wget` need `--compressed` or the
   downloaded `.igc` is raw gzip bytes. `scripts/import-igc.ts` mirrors this: its local
   `.igc` files are themselves pre-gzipped, so it gunzips only in-memory to parse/hash,
-  and re-gzips only for anonymous imports (where stripping headers changes the bytes);
+  and re-gzips only for anonymous imports (where `anonymizeIgc` changes the bytes);
   named imports upload the source gzip bytes unmodified.
 - **Uploads may arrive gzipped, and the upload page always sends gzip.** Gzip was the
   costliest step of an ingest (measured 2026-11-07 on the local corpus: ~6 ms of a ~11 ms
@@ -279,10 +289,9 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   that skips the inflate. Two things to keep:
   - `gunzipCapped` stops at `MAX_FILE_BYTES` of _output_: the 5 MB check on the body
     alone would let a 20 KB gzip bomb expand to gigabytes on the Worker.
-  - **Anonymous uploads**: the page strips headers before gzipping, and the Worker
-    re-strips as the check. If that changes nothing, the client gzip is kept; otherwise
-    (curl, a stale page) the Worker stores its own stripped bytes and gzips them itself.
-    Never skip the re-strip on the strength of the page having done it.
+  - **Anonymous uploads** are the exception: the page sends the original, and the Worker
+    anonymizes and gzips it. The id needs the parts that `anonymizeIgc` removes, so
+    anonymizing in the page would break dedup with the named version of the flight.
 - **The upload page's metadata is trusted, not verified** (glitch checks are no longer
   part of it: they run in the processor). Browser gzip alone changed
   nothing measurable in prod: Cloudflare analytics showed successful uploads at a
@@ -316,9 +325,9 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   file separately to `/flights` (one file = one worker invocation = its own CPU budget),
   streaming results in. The multi-file server action in `upload/+page.server.ts` is the
   no-JS fallback (whole batch in one invocation — the CPU-heavy path we avoid via JS).
-- `src/lib/igc.ts` — parse/validate/extract; re-exports `stripIdentifyingHeaders`.
-- `src/lib/anonymize.ts` — `stripIdentifyingHeaders`, kept dependency-free so the
-  browser can import it without bundling `igc-parser`/`tz-lookup`.
+- `src/lib/igc.ts` — parse/validate/extract; re-exports `src/lib/anonymize.ts`.
+- `src/lib/anonymize.ts` — `stripIdentifyingHeaders` (id input) and `anonymizeIgc` (stored
+  bytes of anonymous uploads), dependency-free.
 - `src/lib/gzip.ts` — `gzip`, `isGzip`, `gunzipCapped`, shared by Worker and browser.
 - `src/lib/db.ts` — all D1 queries. `searchFlights` sort is whitelisted via
   `SORT_COLUMNS` (never interpolate a raw sort param); filters use bound `?` params.
