@@ -6,8 +6,9 @@
  * Each flight without a `track_hash` is copied to a new R2 key, then its row switches to
  * the new id and gets its `track_hash`. Files listed as "Anonymous" are put through
  * `anonymizeIgc` on the way: the ones stored before it existed still hold the serial
- * number, comments and signature. A row whose track is already stored is a duplicate and
- * is deleted: the copy uploaded first wins.
+ * number, comments and signature. When two rows have the same track, the one uploaded
+ * first wins and the other is deleted, even if it already has a new id: until a flight is
+ * migrated, the app can't recognize a re-upload of it and accepts the copy.
  *
  * Old objects are deleted only at the end, once no row is left to migrate, so the site
  * keeps working throughout and an interrupted run just resumes. Old URLs then stop
@@ -49,11 +50,13 @@ interface Row {
   rid: number;
   id: string;
   pilot_name: string | null;
+  uploaded_at: number;
 }
 
 interface Copied {
   old: string;
   id: string;
+  uploaded_at: number;
   track_hash: string;
   /** Set only when the file was rewritten. */
   size_bytes: number | null;
@@ -96,7 +99,13 @@ async function copyFlight(env: Env, row: Row): Promise<Copied> {
     size_bytes = clean.byteLength;
     gz = await gzip(clean);
   }
-  return { old: row.id, id: await putUnderNewId(env, gz), track_hash: await sha256Hex(fixes), size_bytes };
+  return {
+    old: row.id,
+    id: await putUnderNewId(env, gz),
+    uploaded_at: row.uploaded_at,
+    track_hash: await sha256Hex(fixes),
+    size_bytes,
+  };
 }
 
 /** Returns how many rows failed. */
@@ -118,11 +127,14 @@ async function migratePage(env: Env, rows: Row[], tally: { moved: number; duplic
     }),
   );
 
-  // In upload order, so the first copy of a duplicated flight is the one that stays.
   const done = copied.filter((c) => c !== undefined);
   if (done.length === 0) return failed;
-  const results = await env.DB.batch(
+  const results = await env.DB.batch<{ id: string }>(
     done.flatMap((c) => [
+      env.DB.prepare('DELETE FROM flights WHERE track_hash = ?1 AND uploaded_at > ?2 RETURNING id').bind(
+        c.track_hash,
+        c.uploaded_at,
+      ),
       // OR IGNORE skips the row when its track is already stored, instead of failing the batch.
       env.DB.prepare(
         'UPDATE OR IGNORE flights SET id = ?1, track_hash = ?2, size_bytes = COALESCE(?3, size_bytes) WHERE id = ?4',
@@ -135,10 +147,15 @@ async function migratePage(env: Env, rows: Row[], tally: { moved: number; duplic
   );
   const unused: string[] = [];
   done.forEach((c, i) => {
-    if (results[2 * i].meta.changes > 0) tally.moved++;
+    for (const { id } of results[3 * i].results) {
+      unused.push(key(id));
+      tally.duplicates++;
+      console.log(`${id}: later upload of ${c.id}, deleted`);
+    }
+    if (results[3 * i + 1].meta.changes > 0) tally.moved++;
     else {
       unused.push(key(c.id));
-      if (results[2 * i + 1].meta.changes > 0) {
+      if (results[3 * i + 2].meta.changes > 0) {
         tally.duplicates++;
         console.log(`${c.old}: duplicate, deleted`);
       }
@@ -176,7 +193,7 @@ export default {
     // reads only its own rows, and rows that fail aren't picked up again in this run.
     for (let after = 0; Date.now() - start < RUN_MS;) {
       const { results: rows } = await env.DB.prepare(
-        'SELECT rowid AS rid, id, pilot_name FROM flights WHERE track_hash IS NULL AND rowid > ? ORDER BY rowid LIMIT ?',
+        'SELECT rowid AS rid, id, pilot_name, uploaded_at FROM flights WHERE track_hash IS NULL AND rowid > ? ORDER BY rowid LIMIT ?',
       )
         .bind(after, PAGE)
         .all<Row>();
