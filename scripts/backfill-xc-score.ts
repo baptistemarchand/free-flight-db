@@ -4,7 +4,7 @@
  * page, so new flights stay NULL ("not scored yet") until this is run again by hand.
  *
  * Same shape as backfill-suspicious.ts / backfill-takeoff-time.ts, which explain the
- * choices in detail (local corpus over R2, id recomputed from the same gunzip, many rows
+ * choices in detail (local corpus over R2, track_hash recomputed from the same gunzip, many rows
  * folded into one validated `WITH v(...) AS (VALUES ...) UPDATE ... FROM v`). What differs:
  *
  *  - The target set is read first, and only target files are solved. Hashing the whole
@@ -37,9 +37,9 @@ import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { gunzipSync } from 'node:zlib';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
-import { stripIdentifyingHeaders } from '../src/lib/anonymize.ts';
+import { FLIGHT_ID_RE } from '../src/lib/flight-id.ts';
 import { D1_DATABASE_ID, R2_BUCKET, loadEnvFile, d1Query, d1Exec, r2Get, runPool, type Creds } from './lib/cf-api.ts';
-import { findIgcFiles, sha256Hex } from './lib/local-igc.ts';
+import { findIgcFiles, trackHash } from './lib/local-igc.ts';
 import { scoreIgc } from './lib/xcscore.ts';
 
 const D1_PAGE_SIZE = 10_000;
@@ -61,7 +61,8 @@ interface Scored {
 // --- Worker: hash a shard of the local corpus, solve the target files ---------------
 interface WorkerInput {
   paths: string[];
-  targets: string[];
+  /** track_hash → id of the flights to score. */
+  targets: Map<string, string>;
   budgetMs: number;
 }
 interface WorkerReport {
@@ -72,7 +73,6 @@ interface WorkerReport {
 
 function runWorker(): void {
   const { paths, targets, budgetMs } = workerData as WorkerInput;
-  const want = new Set(targets);
   const port = parentPort!;
   let report: WorkerReport = { rows: [], scanned: 0, failed: [] };
   let lastFlush = Date.now();
@@ -85,10 +85,12 @@ function runWorker(): void {
   for (const path of paths) {
     try {
       const text = new TextDecoder().decode(gunzipSync(readFileSync(path)));
-      const id = sha256Hex(stripIdentifyingHeaders(text));
-      // A duplicate file of the same track would be solved twice; dropping the id here
+      const track = trackHash(text);
+      const id = targets.get(track);
+      // A duplicate file of the same track would be solved twice; dropping it here
       // keeps that to one per worker.
-      if (want.delete(id)) {
+      if (id !== undefined) {
+        targets.delete(track);
         const res = scoreIgc(text, { ms: budgetMs });
         if (res) {
           const { score_xcontest: x, score_ffvl: f } = res.scores;
@@ -153,18 +155,19 @@ function parseArgs(argv: string[]): Args {
 
 // --- Target set ---------------------------------------------------------------------
 /** Keyset paging, not OFFSET: OFFSET re-walks every skipped row on each page. */
-async function fetchTargets(creds: Creds, rescore: boolean): Promise<string[]> {
-  const ids: string[] = [];
+/** id → track_hash. */
+async function fetchTargets(creds: Creds, rescore: boolean): Promise<Map<string, string | null>> {
+  const targets = new Map<string, string | null>();
   const where = `suspicious IS NULL AND ${rescore ? '' : 'score_xcontest IS NULL AND '}id > ?`;
   for (let after = ''; ;) {
-    const page = await d1Query<{ id: string }>(
+    const page = await d1Query<{ id: string; track_hash: string | null }>(
       creds,
       D1_DATABASE_ID,
-      `SELECT id FROM flights WHERE ${where} ORDER BY id LIMIT ?`,
+      `SELECT id, track_hash FROM flights WHERE ${where} ORDER BY id LIMIT ?`,
       [after, D1_PAGE_SIZE],
     );
-    for (const r of page) ids.push(r.id);
-    if (page.length < D1_PAGE_SIZE) return ids;
+    for (const r of page) targets.set(r.id, r.track_hash);
+    if (page.length < D1_PAGE_SIZE) return targets;
     after = page[page.length - 1].id;
   }
 }
@@ -195,13 +198,12 @@ async function clearFlaggedScores(creds: Creds, dryRun: boolean): Promise<void> 
 }
 
 // --- Writes -------------------------------------------------------------------------
-const ID_RE = /^[0-9a-f]{64}$/;
 /** No league scores in the thousands; anything outside this is a bug, not a flight. */
 const validScore = (n: number) => Number.isFinite(n) && n >= 0 && n < 100_000;
 
 function chunkSql(rows: Scored[]): string {
   // Every inlined value is validated before it gets here (see `Writer.add`): the id
-  // against a strict hex pattern, the scores as finite numbers printed by toFixed.
+  // against FLIGHT_ID_RE, the scores as finite numbers printed by toFixed.
   const tuples = rows.map((r) => `('${r.id}',${r.x.toFixed(2)},${r.f.toFixed(2)})`).join(',');
   return (
     `WITH v(id, x, f) AS (VALUES ${tuples})\n` +
@@ -224,7 +226,7 @@ class Writer {
   ) {}
 
   add(r: Scored): void {
-    if (!ID_RE.test(r.id) || !validScore(r.x) || !validScore(r.f)) {
+    if (!FLIGHT_ID_RE.test(r.id) || !validScore(r.x) || !validScore(r.f)) {
       console.error(`  ✗ ${r.id}: invalid score ${r.x} / ${r.f}, skipped`);
       this.rejected++;
       return;
@@ -285,7 +287,7 @@ class Tally {
 }
 
 // --- Main ---------------------------------------------------------------------------
-async function scanCorpus(args: Args, targets: Set<string>, onRow: (r: Scored) => void): Promise<void> {
+async function scanCorpus(args: Args, targets: Map<string, string | null>, onRow: (r: Scored) => void): Promise<void> {
   const files = await findIgcFiles(args.dir!, args.recursive);
   const paths = args.maxFiles == null ? files : files.slice(0, args.maxFiles);
   const n = Math.min(args.workers, paths.length);
@@ -294,7 +296,7 @@ async function scanCorpus(args: Args, targets: Set<string>, onRow: (r: Scored) =
   let scanned = 0;
   let failed = 0;
   let nextLog = 10_000;
-  const shardTargets = [...targets];
+  const shardTargets = new Map([...targets].flatMap(([id, track]) => (track == null ? [] : [[track, id]])));
   await Promise.all(
     Array.from({ length: n }, (_, k) => {
       // Stride sharding, as in backfill-takeoff-time.ts: file sizes drift by era.
@@ -334,7 +336,7 @@ async function main() {
   console.log(
     args.rescore ? 'Fetching every non-suspicious flight id…' : 'Fetching unscored, non-suspicious flight ids…',
   );
-  const targets = new Set(await fetchTargets(creds, args.rescore));
+  const targets = await fetchTargets(creds, args.rescore);
   console.log(`${targets.size} flight(s) to score.`);
   if (targets.size === 0) return;
 
@@ -352,7 +354,7 @@ async function main() {
   if (args.dir) await scanCorpus(args, targets, onRow);
 
   // R2 for the rest. `--max-files` is a local-only trial, so it skips R2.
-  const misses = args.maxFiles == null ? [...targets].filter((id) => !done.has(id)) : [];
+  const misses = args.maxFiles == null ? [...targets.keys()].filter((id) => !done.has(id)) : [];
   let unresolved = 0;
   if (misses.length > 0 && !writer.aborted) {
     console.log(`Fetching ${misses.length} flight(s) from R2…`);

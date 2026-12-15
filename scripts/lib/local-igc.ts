@@ -6,20 +6,14 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
-import { stripIdentifyingHeaders } from '../../src/lib/igc.ts';
+import { trackKey } from '../../src/lib/flight-id.ts';
 
 /**
- * Hex SHA-256 of the given bytes — the flight id and R2 key. The Worker uses
- * `crypto.subtle`; node:crypto over the same UTF-8 bytes yields the identical hex.
- *
- * A string is hashed as UTF-8, which is byte-identical to encoding it first but skips
- * the copy — worth having when hashing a whole 186k-file corpus (see
- * scripts/backfill-takeoff-time.ts).
+ * A file's `track_hash`, what links a local file to its D1 row. Same value as `trackHash`
+ * in src/lib/upload.ts, but synchronous, which is simpler in a worker thread.
  */
-export function sha256Hex(data: Uint8Array | string): string {
-  return typeof data === 'string'
-    ? createHash('sha256').update(data, 'utf8').digest('hex')
-    : createHash('sha256').update(data).digest('hex');
+export function trackHash(text: string): string {
+  return createHash('sha256').update(trackKey(text), 'utf8').digest('hex');
 }
 
 /** Matches both naming conventions seen in the wild: plain `*.igc` and `*.igc.gz`
@@ -47,20 +41,17 @@ export async function findIgcFiles(dir: string, recursive: boolean): Promise<str
 }
 
 /**
- * Map every local .igc file under dir to its flight id (SHA-256 of
- * identifier-stripped bytes), assuming each file is itself gzip-compressed
- * (matching what scripts/import-igc.ts and scripts/backfill-gzip.ts expect).
- * Unreadable/non-gzip files are skipped silently (if they were never a valid
- * import, they're not in D1 either, so they're irrelevant to any id lookup).
+ * Map every local .igc file under dir to its `track_hash`, assuming each file is itself
+ * gzip-compressed (matching what scripts/import-igc.ts and scripts/backfill-gzip.ts
+ * expect). Unreadable/non-gzip files are skipped silently (if they were never a valid
+ * import, they're not in D1 either, so they're irrelevant to any lookup).
  */
-export async function mapLocalIdsToPaths(dir: string, recursive: boolean): Promise<Map<string, string>> {
+export async function mapTrackHashesToPaths(dir: string, recursive: boolean): Promise<Map<string, string>> {
   const files = await findIgcFiles(dir, recursive);
   const map = new Map<string, string>();
   for (const path of files) {
     try {
-      const text = new TextDecoder().decode(gunzipSync(await readFile(path)));
-      const id = sha256Hex(new TextEncoder().encode(stripIdentifyingHeaders(text)));
-      map.set(id, path);
+      map.set(trackHash(new TextDecoder().decode(gunzipSync(await readFile(path)))), path);
     } catch {
       continue;
     }

@@ -16,6 +16,9 @@ export interface Flight extends FlightMetadata {
   /** `glider_aliases` row of the normalized glider_type (migration 0010), NULL until
    *  processed or when glider_type names no glider. */
   glider_alias_id: number | null;
+  /** SHA-256 of `trackKey` (src/lib/flight-id.ts), what refuses re-uploads. NULL only for
+   *  flights that predate migration 0013 and haven't gone through workers/migrate-ids. */
+  track_hash: string | null;
 }
 
 /** Columns only the processor writes. An upload never sets them. */
@@ -37,13 +40,13 @@ const GLIDER_JOIN = `LEFT JOIN glider_aliases ga ON ga.id = f.glider_alias_id
 const GLIDER_COLUMNS = 'g.brand AS glider_brand, g.model AS glider_model';
 
 /** A flight as an upload produces it. */
-export type NewFlight = Omit<Flight, ProcessedColumns>;
+export type NewFlight = Omit<Flight, ProcessedColumns | 'track_hash'> & { track_hash: string };
 
 /**
- * Insert a new flight, unprocessed. Returns false when the id already exists: the id is
- * a name-independent content hash, so that means the same track is already stored, and
- * re-uploads are refused rather than overwriting it. `ON CONFLICT DO NOTHING` makes
- * that hold even when two uploads of the same file race past the caller's own check.
+ * Insert a new flight, unprocessed. Returns false, writing nothing, when the flight is
+ * already stored (`track_hash`) or the random id is taken (`id`): the caller tells them
+ * apart with `findByTrackHash`. `ON CONFLICT DO NOTHING` makes the refusal hold even when
+ * two uploads of the same file race past the caller's own check.
  *
  * The processed columns are left to their NULL defaults: `processed_at IS NULL` is what
  * makes workers/processor pick the flight up.
@@ -54,9 +57,9 @@ export async function insertFlight(db: D1Database, f: NewFlight): Promise<boolea
       `INSERT INTO flights
          (id, flight_date, pilot_name, takeoff_lat, takeoff_lon, landing_lat, landing_lon,
           duration_s, max_altitude, point_count, glider_type, size_bytes, uploaded_at,
-          takeoff_hour, takeoff_tz)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO NOTHING`,
+          takeoff_hour, takeoff_tz, track_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT DO NOTHING`,
     )
     .bind(
       f.id,
@@ -74,11 +77,17 @@ export async function insertFlight(db: D1Database, f: NewFlight): Promise<boolea
       f.uploaded_at,
       f.takeoff_hour,
       f.takeoff_tz,
+      f.track_hash,
     )
     .run();
   // `> 0`, not `=== 1`: D1 counts the row the flight_count trigger (migration 0004)
   // writes too, so a successful insert reports 2. A conflict fires no trigger: 0.
   return res.meta.changes > 0;
+}
+
+/** Id of the stored flight with this track, or null. */
+export async function findByTrackHash(db: D1Database, trackHash: string): Promise<string | null> {
+  return db.prepare('SELECT id FROM flights WHERE track_hash = ?').bind(trackHash).first<string>('id');
 }
 
 /** Undo `insertFlight` when the file could not be stored, so no row points at nothing. */
@@ -230,6 +239,8 @@ export const FLIGHT_COLUMNS = [
   'processed_at',
   // Added by migration 0010.
   'glider_alias_id',
+  // Added by migration 0013.
+  'track_hash',
 ] as const satisfies readonly (keyof Flight)[];
 
 export type FlightColumn = (typeof FLIGHT_COLUMNS)[number];
@@ -267,7 +278,7 @@ export const DEFAULT_FLIGHTS_PAGE_SIZE = MAX_FLIGHTS_PAGE_SIZE;
  * date's direction so `idx_flights_date_id` satisfies the ORDER BY outright. With the
  * previous `id ASC` SQLite still had to partial-sort each run of same-date rows; that
  * is cheap at normal cardinality but unbounded when one date covers many rows. `id` is
- * a content hash, so which way it points is meaningless.
+ * random, so which way it points is meaningless.
  *
  * This does change the public API's tiebreak: same-date flights come back in a
  * different order than before. Still newest-first, still a total and stable order —
@@ -380,7 +391,7 @@ export async function searchFlights(db: D1Database, p: SearchParams): Promise<Se
   // directions are not the disaster they look like — SQLite partial-sorts only each run
   // of equal `col` values and still exits at the LIMIT — but that run is unbounded, and
   // `ORDER BY max_altitude ASC` leads with every NULL row as a single run. `id` is a
-  // content hash, so its direction is arbitrary; all that matters is a total, stable
+  // random, so its direction is arbitrary; all that matters is a total, stable
   // order. See migration 0004 for the measurements.
   //
   // `f.id`, qualified: the glider join brings two more `id` columns.

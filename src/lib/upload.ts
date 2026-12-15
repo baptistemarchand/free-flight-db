@@ -1,19 +1,17 @@
 import type { D1Database, Queue, R2Bucket } from '@cloudflare/workers-types';
-import { deleteFlight, getFlight, insertFlight, type NewFlight } from '$lib/db';
-import {
-  anonymizeIgc,
-  checkClaimedMetadata,
-  extractMetadata,
-  stripIdentifyingHeaders,
-  type ExtractResult,
-} from '$lib/igc';
+import { deleteFlight, findByTrackHash, insertFlight, type NewFlight } from '$lib/db';
+import { newFlightId, trackKey } from '$lib/flight-id';
+import { anonymizeIgc, checkClaimedMetadata, extractMetadata, type ExtractResult } from '$lib/igc';
 import { gunzipCapped, gzip, isGzip } from '$lib/gzip';
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB — IGC files are small
 
-/** Hex SHA-256 of the given bytes. Used both as the flight id and the R2 object key. */
-export async function sha256Hex(buf: ArrayBuffer): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', buf);
+/** Inserts attempted before giving up on finding a free id: a collision is already rare. */
+const MAX_ID_ATTEMPTS = 5;
+
+/** The flight's `track_hash`: hex SHA-256 of its `trackKey`. */
+export async function trackHash(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(trackKey(text)));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -56,16 +54,15 @@ export type IngestResult =
  * API route so both behave identically. No glitch check runs here: the row starts with
  * `processed_at` and `suspicious` NULL, which keeps it out of /browse and /stats.
  *
- * The id is the SHA-256 of the identifier-stripped bytes, so the same track dedups to
- * one flight whether or not it was uploaded anonymously. A file whose id already exists
- * is refused with `existingId`. Never throws for bad input — junk is returned as
- * { ok: false }.
+ * A flight whose fixes are already stored is refused with `existingId`, whatever its
+ * headers say: named, anonymous, or re-exported by other software. Never throws for bad
+ * input — junk is returned as { ok: false }.
  *
  * `body` may be the IGC bytes or a gzip of them (detected by magic bytes, so any client
  * can send either). Gzip is the single most expensive step of an ingest, so the upload
  * page compresses in the browser and the Worker only inflates — several times cheaper —
  * then stores the client's gzip untouched. That is safe because inflating it is what
- * produced the text we validated and hashed: the stored bytes can't differ from it.
+ * produced the text we validated: the stored bytes can't differ from it.
  * Anonymous uploads are the exception: the stored file is rewritten and gzipped here.
  */
 export async function ingestIgc(env: IngestEnv, body: ArrayBuffer, opts: IngestOptions): Promise<IngestResult> {
@@ -90,30 +87,34 @@ export async function ingestIgc(env: IngestEnv, body: ArrayBuffer, opts: IngestO
   const parsed = opts.claimedMetadata === undefined ? extractMetadata(text) : checkClaimed(text, opts.claimedMetadata);
   if (!parsed.ok) return { ok: false, error: parsed.error };
 
-  // The id ignores identifying header fields, so the same track dedups to one flight
-  // whether or not it was uploaded anonymously.
-  const id = await sha256Hex(new TextEncoder().encode(stripIdentifyingHeaders(text)).buffer);
-  // Anonymizing has to happen here rather than in the page: the id needs the comments,
-  // serial and signature that it removes, and a client-supplied id can't be trusted.
+  const track_hash = await trackHash(text);
+  const duplicate = (existingId: string) => ({ ok: false, error: DUPLICATE_ERROR, existingId }) as const;
+  const existing = await findByTrackHash(env.DB, track_hash);
+  if (existing) return duplicate(existing);
+
+  // Never rely on the page having anonymized the file: any client can call the API.
   const storeBuf = opts.anonymous ? new TextEncoder().encode(anonymizeIgc(text)).buffer : buf;
   const gz = clientGzip && storeBuf === buf ? clientGzip : await gzip(storeBuf);
-
-  // Checked before the R2 put: the object key is the id, so storing first would let a
-  // named upload overwrite the stripped file of a flight uploaded anonymously.
-  const duplicate = { ok: false, error: DUPLICATE_ERROR, existingId: id } as const;
-  if ((await getFlight(env.DB, id)) != null) return duplicate;
 
   // size_bytes reflects the logical (uncompressed) IGC file, so it's captured from
   // storeBuf before gzip — R2 itself holds only the compressed bytes.
   const flight: NewFlight = {
-    id,
+    id: newFlightId(),
     ...parsed.meta,
     pilot_name: opts.anonymous ? 'Anonymous' : parsed.meta.pilot_name,
     size_bytes: storeBuf.byteLength,
     uploaded_at: opts.uploadedAt,
+    track_hash,
   };
-  // Row first, so a concurrent upload of the same file loses here, before it can touch R2.
-  if (!(await insertFlight(env.DB, flight))) return duplicate;
+  // Row first: the primary key is what claims the id, so the R2 put below can't overwrite
+  // another flight's file, and a concurrent upload of the same flight loses here.
+  for (let attempt = 1; !(await insertFlight(env.DB, flight)); attempt++) {
+    const winner = await findByTrackHash(env.DB, track_hash);
+    if (winner) return duplicate(winner);
+    if (attempt === MAX_ID_ATTEMPTS) throw new Error('Could not find a free flight id');
+    flight.id = newFlightId();
+  }
+  const { id } = flight;
 
   try {
     await env.BUCKET.put(`${id}.igc`, gz, {
@@ -138,7 +139,7 @@ export async function ingestIgc(env: IngestEnv, body: ArrayBuffer, opts: IngestO
 /**
  * Trusted-metadata path. The values are the client's word: a hand-crafted request can
  * store wrong metadata for its own file. What it can't do is overwrite another flight
- * (the id is still hashed here) or store something that isn't even shaped like an IGC
+ * (the id is generated here) or store something that isn't even shaped like an IGC
  * file — hence the O(1)-ish sniff below, in place of a parse.
  */
 function checkClaimed(text: string, claimed: unknown): ExtractResult {

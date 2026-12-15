@@ -14,14 +14,14 @@ Three pages:
 Serverless on Cloudflare: one SvelteKit app and one queue-consumer Worker.
 
 - **SvelteKit** (`@sveltejs/adapter-cloudflare`) serves the pages and handles upload.
-- **R2** stores the `.igc` files gzip-compressed (object key = SHA-256 of the bytes →
-  free dedup), served with `Content-Encoding: gzip` so browsers/`fetch` decode
+- **R2** stores the `.igc` files gzip-compressed (object key = the flight's
+  random 8-character id), served with `Content-Encoding: gzip` so browsers/`fetch` decode
   transparently (`curl`/`wget` need `--compressed`). Downloads are served straight from
   R2's public domain in production (zero egress, no Worker cost); in dev they fall back
   to the `/f/[id]` route which streams from the binding.
 - **D1** (SQLite) stores only lightweight flight metadata for search — never track points.
-- IGC files are parsed at upload (`igc-parser`), to extract metadata. A file already
-  in the database (same track, named or anonymous) is refused.
+- IGC files are parsed at upload (`igc-parser`), to extract metadata. A flight already
+  in the database (same GPS fixes, whatever the headers say) is refused.
 - **Queues + processor Worker** (`workers/processor/`): every upload pushes its flight
   id onto the `flight-processing` queue. The processor checks the track for GPS
   glitches and computes XContest/FFVL scores, then sets `processed_at`. Until then the

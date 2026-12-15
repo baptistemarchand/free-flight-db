@@ -101,8 +101,8 @@
    * much. So the page parses (same `extractMetadata` as the server) and sends the result
    * in a header, and gzips the body; the Worker only inflates, hashes and shape-checks.
    * Glitch checks are not part of this: they run later, in workers/processor.
-   * Anonymous files are sent unmodified: the Worker needs the original to compute the id
-   * before anonymizing. A file that fails to parse is reported without a request.
+   * Anonymous files are sent as they are: the Worker anonymizes every one anyway, since
+   * any client can call the API. A file that fails to parse is reported without a request.
    */
   async function prepare(
     buf: ArrayBuffer,

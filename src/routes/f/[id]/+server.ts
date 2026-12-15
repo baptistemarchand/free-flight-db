@@ -1,5 +1,6 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
+import { FLIGHT_ID_RE } from '$lib/flight-id';
 
 /**
  * Streams a raw .igc file from the R2 bucket binding.
@@ -10,7 +11,7 @@ import type { RequestHandler } from './$types';
  */
 export const GET: RequestHandler = async ({ params, platform }) => {
   if (!platform?.env) throw error(503, 'Storage unavailable');
-  if (!/^[0-9a-f]{64}$/.test(params.id)) throw error(400, 'Bad id');
+  if (!FLIGHT_ID_RE.test(params.id)) throw error(400, 'Bad id');
 
   const obj = await platform.env.BUCKET.get(`${params.id}.igc`);
   if (!obj) throw error(404, 'File not found');

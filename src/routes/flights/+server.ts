@@ -104,7 +104,7 @@ export const GET: RequestHandler = async ({ platform, url }) => {
  *
  * Responds 201 with the flight row plus `url`. Re-uploads are refused: 409 with `error`
  * and the existing flight's `id` and `url` when the same track is already stored (dedup
- * by content hash, ignoring the pilot name), 400 for junk. A new flight starts
+ * by `track_hash`, its GPS fixes), 400 for junk. A new flight starts
  * unprocessed (`processed_at: null`); glitch checks and XC scores follow asynchronously.
  */
 export const POST: RequestHandler = async ({ request, platform, url }) => {

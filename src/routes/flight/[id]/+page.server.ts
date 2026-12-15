@@ -2,10 +2,11 @@ import { error } from '@sveltejs/kit';
 import { dev } from '$app/environment';
 import type { PageServerLoad } from './$types';
 import { getFlight } from '$lib/db';
+import { FLIGHT_ID_RE } from '$lib/flight-id';
 
 export const load: PageServerLoad = async ({ params, platform }) => {
   if (!platform?.env) throw error(503, 'Database unavailable');
-  if (!/^[0-9a-f]{64}$/.test(params.id)) throw error(404, 'Not found');
+  if (!FLIGHT_ID_RE.test(params.id)) throw error(404, 'Not found');
 
   const flight = await getFlight(platform.env.DB, params.id);
   if (!flight) throw error(404, 'Flight not found');
