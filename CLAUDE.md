@@ -39,18 +39,31 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
 
 ## Data model / invariants (don't break these)
 
-- **`id` = SHA-256 hex of the _identifier-stripped_ bytes**, not the raw file bytes.
-  (The migration/README comments saying "hash of the file bytes" are imprecise.) This
-  makes dedup name-independent: the same track uploaded named vs. anonymous → one id.
-  `id` is also the R2 object key (`{id}.igc`) and the D1 primary key.
-- **Re-uploads are refused** (`ingestIgc` returns `existingId`, the API answers 409).
-  Since the id ignores the pilot name, that includes an anonymous re-upload of a named
-  flight and vice versa: there is no way to relabel or anonymize a flight after the
-  fact. The duplicate check runs **before** the R2 put (the key is the id, so storing
-  first would let a named file overwrite an anonymous one), and `insertFlight` is
-  `ON CONFLICT DO NOTHING` so two racing uploads can't both win. Its success test is
-  `meta.changes > 0`, not `=== 1`: D1 also counts the row the 0004 counter trigger
-  writes, so a real insert reports 2.
+- **`id` is random, `track_hash` is what dedups** (both in `src/lib/flight-id.ts`). Don't
+  merge them back into one content hash. An address must never change and must reveal
+  nothing; a duplicate rule depends on the content and may be improved later.
+  - **`id`**: 8 characters of lowercase base32 (40 bits), primary key and R2 key
+    (`{id}.igc`). Lowercase only because downloads are named after it and macOS ignores
+    case in file names. 40 bits can collide, so **claim the id before writing the file**:
+    the D1 insert comes before the R2 put everywhere, and a taken id is retried.
+  - **`track_hash`**: SHA-256 of the first 35 characters (time, position, validity,
+    altitudes) of every B record. `UNIQUE`. Measured on the 186,592-file corpus: names and
+    dates differ between copies of the same flight, so they aren't in it, and
+    `anonymizeIgc` changes it for no file. Not detected: a truncated or thinned-out copy,
+    and a copy whose altitudes were altered (FFVL's CFD server zeroes the pressure
+    altitude). 22 pairs in the corpus share a date and a first fix but not the hash.
+  - **Never hash anything that isn't in the published file** into a public value: ids used
+    to cover the serial number that anonymizing removes, so a guess could be checked
+    against the URL.
+  - Local corpus files are matched to rows by `track_hash` (`scripts/lib/local-igc.ts`).
+  - Rows older than migration 0013 have a 64-hex id and a NULL `track_hash` until the
+    one-off `workers/migrate-ids` has run (its header has the steps).
+- **Re-uploads are refused** (`ingestIgc` returns `existingId`, the API answers 409). That
+  includes an anonymous re-upload of a named flight and vice versa: there is no way to
+  relabel or anonymize a flight after the fact. `insertFlight` is `ON CONFLICT DO NOTHING`
+  so two racing uploads can't both win. Its success test is `meta.changes > 0`, not
+  `=== 1`: D1 also counts the row the 0004 counter trigger writes, so a real insert
+  reports 2.
 - **`processed_at` is NULL until workers/processor has handled the flight** (migration
   0009). Uploads insert it NULL, with `suspicious` and the scores NULL too, and send
   `{ id }` on the `flight-processing` queue. The processor reads the file from R2,
@@ -68,10 +81,14 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
   - **One flight per invocation** (`max_batch_size = 1`), processed synchronously: the
     solver's module state (below) must not interleave, and a CPU-limit kill then only
     retries that flight.
-- **Anonymity**: `stripIdentifyingHeaders` blanks the _values_ of H-records
-  PLT/CM2/GID/CID (keeps them structurally valid); glider _type_ GTY is kept on purpose
-  (searchable, not identifying). When `anonymous`, the stripped bytes are stored and
-  `pilot_name` is set to `"Anonymous"`.
+- **Anonymity**: `anonymizeIgc` (`src/lib/anonymize.ts`) produces the stored bytes of an
+  anonymous upload. It blanks the H-records PLT/CM2/GID/CID, drops every `L` comment
+  (Stodeus encodes a pilot profile with the full name, XCTrack the phone's Android id,
+  others copy the pilot header), cuts the `A` record to the manufacturer code (a serial
+  links all flights of one device), and drops the `G` signature (put a guessed name back,
+  and a valid signature confirms it). Glider _type_ GTY is kept on purpose (searchable, not
+  identifying). `pilot_name` is set to `"Anonymous"`. It must never touch B records:
+  `track_hash` relies on them.
 - **Metadata is parsed once, at upload** (`extractMetadata` in `src/lib/igc.ts`, via
   `igc-parser`) — in the **browser** for the upload page, on the Worker for API and
   no-JS uploads (see the trusted-metadata invariant below). Track points are never stored — D1 holds only the metadata columns
@@ -117,9 +134,9 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
     - **Read the corpus from disk, not R2.** The account API is paced at ~3.8 req/s
       (`scripts/lib/cf-api.ts`), so a GET per flight is ~13.6 h; hashing the local
       `igc_gz/` copy instead is ~4 min across a `worker_threads` pool, and only the 266
-      rows with no local match fall back to R2. Local filenames carry no id, so the
-      id is recomputed per file — do that from the _same_ gunzip that feeds
-      `extractMetadata`, rather than reusing `mapLocalIdsToPaths` (paths only, forces a
+      rows with no local match fall back to R2. Local filenames carry no id, so
+      `track_hash` is recomputed per file — do that from the _same_ gunzip that feeds
+      `extractMetadata`, rather than reusing `mapTrackHashesToPaths` (paths only, forces a
       second read of all 15 GB).
     - **Fold many rows into one statement.** `d1Exec` + `WITH v(id,…) AS (VALUES …)
 UPDATE … FROM v`, 500 rows per request: ~370 requests and ~100 s instead of 186k
@@ -266,7 +283,7 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   and browsers decode this transparently; `curl`/`wget` need `--compressed` or the
   downloaded `.igc` is raw gzip bytes. `scripts/import-igc.ts` mirrors this: its local
   `.igc` files are themselves pre-gzipped, so it gunzips only in-memory to parse/hash,
-  and re-gzips only for anonymous imports (where stripping headers changes the bytes);
+  and re-gzips only for anonymous imports (where `anonymizeIgc` changes the bytes);
   named imports upload the source gzip bytes unmodified.
 - **Uploads may arrive gzipped, and the upload page always sends gzip.** Gzip was the
   costliest step of an ingest (measured 2026-11-07 on the local corpus: ~6 ms of a ~11 ms
@@ -279,10 +296,8 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   that skips the inflate. Two things to keep:
   - `gunzipCapped` stops at `MAX_FILE_BYTES` of _output_: the 5 MB check on the body
     alone would let a 20 KB gzip bomb expand to gigabytes on the Worker.
-  - **Anonymous uploads**: the page strips headers before gzipping, and the Worker
-    re-strips as the check. If that changes nothing, the client gzip is kept; otherwise
-    (curl, a stale page) the Worker stores its own stripped bytes and gzips them itself.
-    Never skip the re-strip on the strength of the page having done it.
+  - **Anonymous uploads** are the exception: the Worker anonymizes and gzips them itself,
+    whatever the client did. Never trust a client to have anonymized the file.
 - **The upload page's metadata is trusted, not verified** (glitch checks are no longer
   part of it: they run in the processor). Browser gzip alone changed
   nothing measurable in prod: Cloudflare analytics showed successful uploads at a
@@ -298,8 +313,8 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   the account is on Workers Paid now, so the app's CPU limit no longer forces it, but it
   was kept. What it does and doesn't allow:
   - A hand-crafted `POST` can store **wrong metadata or a non-flight file** shaped like
-    IGC. It **cannot overwrite another flight**: the id is still hashed on the Worker
-    from the bytes it stores. Don't ever accept a client-supplied id.
+    IGC. It **cannot overwrite another flight**: the id is generated on the Worker.
+    Don't ever accept a client-supplied id, nor a client-supplied `track_hash`.
   - R2 holds the real files, so bad rows are recoverable: re-run `extractMetadata`
     over the corpus offline, `backfill-takeoff-time.ts`-style, and diff against D1.
 
@@ -316,9 +331,9 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   file separately to `/flights` (one file = one worker invocation = its own CPU budget),
   streaming results in. The multi-file server action in `upload/+page.server.ts` is the
   no-JS fallback (whole batch in one invocation — the CPU-heavy path we avoid via JS).
-- `src/lib/igc.ts` — parse/validate/extract; re-exports `stripIdentifyingHeaders`.
-- `src/lib/anonymize.ts` — `stripIdentifyingHeaders`, kept dependency-free so the
-  browser can import it without bundling `igc-parser`/`tz-lookup`.
+- `src/lib/igc.ts` — parse/validate/extract; re-exports `src/lib/anonymize.ts`.
+- `src/lib/anonymize.ts` — `anonymizeIgc`, the stored bytes of anonymous uploads.
+- `src/lib/flight-id.ts` — `newFlightId`, `trackKey` (what `track_hash` hashes), `FLIGHT_ID_RE`.
 - `src/lib/gzip.ts` — `gzip`, `isGzip`, `gunzipCapped`, shared by Worker and browser.
 - `src/lib/db.ts` — all D1 queries. `searchFlights` sort is whitelisted via
   `SORT_COLUMNS` (never interpolate a raw sort param); filters use bound `?` params.

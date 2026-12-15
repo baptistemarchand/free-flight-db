@@ -10,6 +10,7 @@
  * queue nobody reads. The cron sweep re-enqueues whatever is still unprocessed.
  */
 import IGCParser from 'igc-parser';
+import { FLIGHT_ID_RE } from '../../../src/lib/flight-id.ts';
 import { gliderKey, resolveGliderSql } from '../../../src/lib/glider.ts';
 import { gunzipCapped, isGzip } from '../../../src/lib/gzip.ts';
 import { SUSPICIOUS, suspiciousFlags, trackFixes, trackFlags } from '../../../src/lib/suspicious.ts';
@@ -134,7 +135,7 @@ export default {
     const seen = new Set<string>();
     for (const msg of batch.messages) {
       const id = msg.body?.id;
-      if (typeof id !== 'string' || !/^[0-9a-f]{64}$/.test(id) || seen.has(id)) {
+      if (typeof id !== 'string' || !FLIGHT_ID_RE.test(id) || seen.has(id)) {
         msg.ack();
         continue;
       }

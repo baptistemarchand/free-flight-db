@@ -3,7 +3,7 @@
  * stored before src/lib/upload.ts started writing gzip.
  *
  * Two paths per D1 row, chosen automatically per id:
- *  - Fast (PUT only): <dir> has a local gzip copy matching this id — upload it
+ *  - Fast (PUT only): <dir> has a local gzip copy with this row's track_hash — upload it
  *    directly, no R2 read. Named vs anonymous is decided from D1's CURRENT
  *    pilot_name (see below), not a CLI flag.
  *  - Fallback (GET+PUT): no local match (e.g. flights uploaded directly through
@@ -21,10 +21,10 @@
  *
  * Named vs anonymous (fast path only; the fallback path has no local original to
  * choose between, so it just re-gzips whatever's already stored, headers and all):
- * `pilot_name === 'Anonymous'` means the row is stored with identifying headers
- * stripped (see src/lib/upload.ts / CLAUDE.md). `upsertFlight` always writes the D1
- * row and the R2 object together, so pilot_name is always in sync with what's
- * actually in R2 right now, regardless of this flight's upload history.
+ * `pilot_name === 'Anonymous'` means the file is stored anonymized (see
+ * src/lib/upload.ts / CLAUDE.md). `upsertFlight` always writes the D1 row and the R2
+ * object together, so pilot_name is always in sync with what's actually in R2 right
+ * now, regardless of this flight's upload history.
  *
  * No reliable "already gzip?" check exists through the account API (see
  * cf-api.ts's r2Get doc comment: fetch auto-decodes, and Cloudflare's edge also
@@ -42,7 +42,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { stripIdentifyingHeaders } from '../src/lib/igc.ts';
+import { anonymizeIgc } from '../src/lib/igc.ts';
 import {
   D1_DATABASE_ID,
   R2_BUCKET,
@@ -53,7 +53,7 @@ import {
   runPool,
   type Creds,
 } from './lib/cf-api.ts';
-import { mapLocalIdsToPaths } from './lib/local-igc.ts';
+import { mapTrackHashesToPaths } from './lib/local-igc.ts';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024; // keep in sync with src/lib/upload.ts
 const D1_PAGE_SIZE = 10_000;
@@ -97,6 +97,7 @@ function fail(msg: string): never {
 interface Row {
   id: string;
   pilot_name: string | null;
+  track_hash: string | null;
 }
 
 /** Page through every (id, pilot_name) in D1, ordered so LIMIT/OFFSET pagination is stable. */
@@ -106,7 +107,7 @@ async function fetchAllRows(creds: Creds, limit: number | null): Promise<Row[]> 
     const page = await d1Query<Row>(
       creds,
       D1_DATABASE_ID,
-      'SELECT id, pilot_name FROM flights ORDER BY id LIMIT ? OFFSET ?',
+      'SELECT id, pilot_name, track_hash FROM flights ORDER BY id LIMIT ? OFFSET ?',
       [D1_PAGE_SIZE, offset],
     );
     rows.push(...page);
@@ -116,11 +117,11 @@ async function fetchAllRows(creds: Creds, limit: number | null): Promise<Row[]> 
 }
 
 /** Fast-path bytes to store: the local gzip file as-is, unless anonymizing requires
- * blanking header values first (which the source file's own bytes don't have). */
+ * rewriting it first. */
 function fastPathBytes(gzBytes: Buffer, anonymous: boolean): Buffer {
   if (!anonymous) return gzBytes;
   const text = new TextDecoder().decode(gunzipSync(gzBytes));
-  return gzipSync(new TextEncoder().encode(stripIdentifyingHeaders(text)));
+  return gzipSync(new TextEncoder().encode(anonymizeIgc(text)));
 }
 
 async function main() {
@@ -138,8 +139,8 @@ async function main() {
   const creds: Creds = { token, accountId };
 
   console.log(`Hashing local corpus at ${args.dir}…`);
-  const localPaths = await mapLocalIdsToPaths(args.dir, args.recursive);
-  console.log(`  ${localPaths.size} local file(s) matched to a flight id.`);
+  const localPaths = await mapTrackHashesToPaths(args.dir, args.recursive);
+  console.log(`  ${localPaths.size} local file(s) hashed.`);
 
   console.log('Fetching (id, pilot_name) from prod D1…');
   const rows = await fetchAllRows(creds, args.limit);
@@ -148,9 +149,9 @@ async function main() {
   const tally = { fast: 0, fallback: 0, missing: 0, errored: 0 };
   let processed = 0;
 
-  await runPool(rows, args.concurrency, async ({ id, pilot_name }) => {
+  await runPool(rows, args.concurrency, async ({ id, pilot_name, track_hash }) => {
     try {
-      const localPath = localPaths.get(id);
+      const localPath = track_hash == null ? undefined : localPaths.get(track_hash);
       if (localPath != null) {
         const gzBytes = await readFile(localPath);
         if (!args.dryRun) {

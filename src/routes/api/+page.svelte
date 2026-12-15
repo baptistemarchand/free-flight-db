@@ -117,7 +117,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
       </tr>
     </thead>
     <tbody class="[&_td]:border-b [&_td]:border-gray-100 [&_td]:px-2.5 [&_td]:py-1.5">
-      <tr><td><code>id</code></td><td>string</td><td>SHA-256 of the IGC file (also the file key)</td></tr>
+      <tr><td><code>id</code></td><td>string</td><td>Flight identifier, random (also the file name)</td></tr>
       <tr><td><code>flight_date</code></td><td>string</td><td>Flight date, <code>YYYY-MM-DD</code></td></tr>
       <tr><td><code>pilot_name</code></td><td>string | null</td><td>Pilot name from the IGC header</td></tr>
       <tr><td><code>takeoff_lat</code></td><td>number</td><td>Takeoff latitude</td></tr>
@@ -151,6 +151,12 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
         ></tr
       >
       <tr
+        ><td><code>track_hash</code></td><td>string | null</td><td
+          >SHA-256 of the first 35 characters (time, position, validity, altitudes) of every B record, joined with
+          <code>\n</code>. Two files of the same flight have the same hash (null for some older flights)</td
+        ></tr
+      >
+      <tr
         ><td><code>url</code></td><td>string</td><td
           >Direct link to the <code>.igc</code> file (the default; see note below)</td
         ></tr
@@ -168,7 +174,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
 </p>
 
 <pre class="my-5 overflow-x-auto rounded-lg border border-gray-200 bg-gray-50 p-5"><code
-    class="font-mono text-sm whitespace-pre">curl --compressed -o flight.igc "https://…/a1b2c3….igc"</code
+    class="font-mono text-sm whitespace-pre">curl --compressed -o flight.igc "https://…/7k2m9xqd.igc"</code
   ></pre>
 
 <h3 class="mt-8 mb-3 text-base font-semibold">Sample response</h3>
@@ -179,7 +185,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
     class="font-mono text-sm whitespace-pre"
     >{`{
   "flights": [
-    { "url": "https://…/a1b2c3….igc" },
+    { "url": "https://…/7k2m9xqd.igc" },
     { "url": "https://…/d4e5f6….igc" }
   ],
   "total": 4213,
@@ -197,7 +203,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
     class="font-mono text-sm whitespace-pre"
     >{`  "flights": [
     {
-      "id": "a1b2c3…",
+      "id": "7k2m9xqd",
       "flight_date": "2024-06-15",
       "pilot_name": "Jane Doe",
       "takeoff_lat": 45.9237,
@@ -214,7 +220,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
       "takeoff_tz": "Europe/Paris",
       "score_xcontest": 113.61,
       "score_ffvl": 97.88,
-      "url": "https://…/a1b2c3….igc"
+      "url": "https://…/7k2m9xqd.igc"
     }
   ],`}</code
   ></pre>
@@ -225,13 +231,13 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
 
 <p class="my-4 leading-relaxed">
   Upload a single <code class="font-mono">.igc</code> file, sent as the raw request body. The file is parsed, validated and
-  stored. Flights are deduplicated by content, so re-uploading the same track is safe.
+  stored. Flights are deduplicated by their GPS fixes, so re-uploading the same track is safe.
 </p>
 
 <p class="my-4 leading-relaxed">
-  Add <code class="font-mono">?anonymous=1</code> to strip identifying headers (pilot, crew, glider registration,
-  competition id) before storing and list the pilot as
-  <code class="font-mono">Anonymous</code>.
+  Add <code class="font-mono">?anonymous=1</code> to list the pilot as
+  <code class="font-mono">Anonymous</code> and remove identifying details from the stored file: pilot, crew, glider registration
+  and competition id headers, instrument serial number, comments and signature. The GPS track is kept as is.
 </p>
 
 <h3 class="mt-8 mb-3 text-base font-semibold">Example</h3>
@@ -252,7 +258,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
     </thead>
     <tbody class="[&_td]:border-b [&_td]:border-gray-100 [&_td]:px-2.5 [&_td]:py-1.5">
       <tr><td><code>201</code></td><td>Flight added</td></tr>
-      <tr><td><code>200</code></td><td>Duplicate — this track was already stored</td></tr>
+      <tr><td><code>409</code></td><td>Duplicate — already stored, see <code>id</code> and <code>url</code></td></tr>
       <tr><td><code>400</code></td><td>Empty body or not a valid IGC track (see <code>error</code>)</td></tr>
     </tbody>
   </table>
@@ -260,8 +266,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
 
 <p class="my-4 leading-relaxed">
   On success the response is the full flight object — every field listed above, as with
-  <code class="font-mono">?fields=all</code> — plus a <code class="font-mono">status</code> field of
-  <code class="font-mono">"added"</code> or <code class="font-mono">"duplicate"</code>. There is no
+  <code class="font-mono">?fields=all</code>. There is no
   <code class="font-mono">fields</code> param here; it's a single row, so it's always sent in full.
 </p>
 
@@ -270,8 +275,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
 <pre class="my-5 overflow-x-auto rounded-lg border border-gray-200 bg-gray-50 p-5"><code
     class="font-mono text-sm whitespace-pre"
     >{`{
-  "status": "added",
-  "id": "a1b2c3…",
+  "id": "7k2m9xqd",
   "flight_date": "2024-06-15",
   "pilot_name": "Jane Doe",
   "takeoff_lat": 45.9237,
@@ -286,6 +290,6 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
   "uploaded_at": 1718460000,
   "takeoff_hour": 14,
   "takeoff_tz": "Europe/Paris",
-  "url": "https://…/a1b2c3….igc"
+  "url": "https://…/7k2m9xqd.igc"
 }`}</code
   ></pre>

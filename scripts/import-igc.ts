@@ -4,19 +4,18 @@
  * limits 503 under load, see scripts/upload-igc.sh).
  *
  * Parsing/validation/hashing run locally and MUST match the Worker exactly, so we
- * reuse the repo's own `extractMetadata` + `stripIdentifyingHeaders` verbatim and
- * reproduce the ingest orchestration from src/lib/upload.ts (`ingestIgc`) and the
- * insert SQL from src/lib/db.ts (`insertFlight`). Rows land unprocessed
- * (`processed_at IS NULL`), and workers/processor's cron queues them for glitch checks
- * and XC scores; nothing is enqueued from here. The id is the SHA-256 of the
- * identifier-stripped bytes, so dedup is name-independent.
+ * reuse the repo's own `extractMetadata`, `trackKey` and `anonymizeIgc` verbatim, and
+ * reproduce the ingest orchestration from src/lib/upload.ts (`ingestIgc`) and the insert
+ * SQL from src/lib/db.ts (`insertFlight`). Rows land unprocessed (`processed_at IS NULL`),
+ * and workers/processor's cron queues them for glitch checks and XC scores; nothing is
+ * enqueued from here. Flights already stored are recognized by `track_hash`.
  *
  * The local `.igc` files this script reads are themselves already gzip-compressed
  * (matching what the Worker now stores in R2 — see src/lib/upload.ts). They're
  * gunzipped in memory just to parse/hash/strip headers; for a `--named` import the
  * original gzip bytes are uploaded unchanged (no recompression). Anonymous imports
- * (the default, i.e. without `--named`) recompress instead, because blanking the
- * identifying headers changes the bytes that need to end up in R2.
+ * (the default, i.e. without `--named`) recompress instead, because
+ * anonymizing changes the bytes that need to end up in R2.
  *
  * Usage:
  *   npx tsx scripts/import-igc.ts <dir> [--named] [--recursive] \
@@ -28,14 +27,15 @@
  */
 import { readFile } from 'node:fs/promises';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { extractMetadata, stripIdentifyingHeaders, type FlightMetadata } from '../src/lib/igc.ts';
+import { newFlightId } from '../src/lib/flight-id.ts';
+import { anonymizeIgc, extractMetadata, type FlightMetadata } from '../src/lib/igc.ts';
 import { D1_DATABASE_ID, R2_BUCKET, loadEnvFile, d1Query, r2PutGzip, runPool, type Creds } from './lib/cf-api.ts';
-import { sha256Hex, findIgcFiles } from './lib/local-igc.ts';
+import { trackHash, findIgcFiles } from './lib/local-igc.ts';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024; // keep in sync with src/lib/upload.ts
 
 // --- Types ---------------------------------------------------------------------
-type Flight = FlightMetadata & { id: string; size_bytes: number; uploaded_at: number };
+type Flight = FlightMetadata & { id: string; size_bytes: number; uploaded_at: number; track_hash: string };
 
 interface Args {
   dir: string;
@@ -78,14 +78,13 @@ function fail(msg: string): never {
 }
 
 // --- Ingest (mirror of src/lib/upload.ts, minus the bindings) ------------------
-// Ids already in D1 are skipped before this runs (see `known`); DO NOTHING keeps an
-// existing flight untouched anyway, as the app refuses re-uploads.
+// Flights already in D1 are skipped before this runs (see `known`). No ON CONFLICT: a
+// taken id or a flight uploaded meanwhile must fail loudly here, before the R2 put.
 const INSERT_SQL = `INSERT INTO flights
     (id, flight_date, pilot_name, takeoff_lat, takeoff_lon, landing_lat, landing_lon,
      duration_s, max_altitude, point_count, glider_type, size_bytes, uploaded_at,
-     takeoff_hour, takeoff_tz)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  ON CONFLICT(id) DO NOTHING`;
+     takeoff_hour, takeoff_tz, track_hash)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 const insertParams = (f: Flight): unknown[] => [
   f.id,
@@ -103,6 +102,7 @@ const insertParams = (f: Flight): unknown[] => [
   f.uploaded_at,
   f.takeoff_hour,
   f.takeoff_tz,
+  f.track_hash,
 ];
 
 // --- Main ----------------------------------------------------------------------
@@ -129,15 +129,17 @@ async function main() {
   if (files.length === 0) fail(`No .igc files found in ${args.dir}${args.recursive ? ' (recursive)' : ''}.`);
   console.log(`Found ${files.length} .igc file(s)${anonymous ? ' — storing anonymously' : ' — storing named'}.`);
 
-  // 2. Prefetch existing ids in one D1 call (skip in dry-run without creds).
+  // 2. Prefetch existing track hashes in one D1 call (skip in dry-run without creds).
   const known = new Set<string>();
   if (token && accountId) {
-    console.log('Fetching existing flight ids from prod D1…');
-    const rows = await d1Query<{ id: string }>(creds, D1_DATABASE_ID, 'SELECT id FROM flights');
-    for (const r of rows) known.add(r.id);
+    console.log('Fetching existing track hashes from prod D1…');
+    const rows = await d1Query<{ track_hash: string | null }>(creds, D1_DATABASE_ID, 'SELECT track_hash FROM flights');
+    if (rows.some((r) => r.track_hash == null))
+      fail('Some flights have no track_hash yet: run workers/migrate-ids first.');
+    for (const r of rows) known.add(r.track_hash!);
     console.log(`  ${known.size} flight(s) already in the database.`);
   } else {
-    console.log('Dry run without credentials: skipping the existing-id fetch (all files shown as "would add").');
+    console.log('Dry run without credentials: skipping the existing-flight fetch (all files shown as "would add").');
   }
 
   // 3. Process files.
@@ -161,32 +163,40 @@ async function main() {
         return;
       }
 
-      const scrubbed = new TextEncoder().encode(stripIdentifyingHeaders(text));
-      const id = sha256Hex(scrubbed);
+      const track_hash = trackHash(text);
       // Named: upload the original gzip bytes as-is, no recompression. Anonymous:
-      // the stored bytes must differ from the source file (headers blanked), so
-      // there's no "as is" option — gzip the scrubbed text instead.
-      const storeBuf = anonymous ? gzipSync(scrubbed) : gzBytes;
-      const size_bytes = anonymous ? scrubbed.byteLength : bytes.byteLength;
+      // the stored bytes differ from the source file, so gzip the anonymized text.
+      const anonymized = anonymous ? new TextEncoder().encode(anonymizeIgc(text)) : null;
+      const storeBuf = anonymized ? gzipSync(anonymized) : gzBytes;
+      const size_bytes = (anonymized ?? bytes).byteLength;
 
       // check-and-claim must be synchronous (no await between) to avoid a race.
-      if (known.has(id)) {
+      if (known.has(track_hash)) {
         tally.duplicate++;
         return;
       }
-      known.add(id);
+      known.add(track_hash);
 
+      const id = newFlightId();
       const flight: Flight = {
         id,
         ...parsed.meta,
         pilot_name: anonymous ? 'Anonymous' : parsed.meta.pilot_name,
         size_bytes,
         uploaded_at: uploadedAt,
+        track_hash,
       };
 
       if (!args.dryRun) {
-        await r2PutGzip(creds, R2_BUCKET, `${id}.igc`, storeBuf);
+        // Row first, as in `ingestIgc`: it claims the random id, so the put can't
+        // overwrite the file of another flight.
         await d1Query(creds, D1_DATABASE_ID, INSERT_SQL, insertParams(flight));
+        try {
+          await r2PutGzip(creds, R2_BUCKET, `${id}.igc`, storeBuf);
+        } catch (e) {
+          await d1Query(creds, D1_DATABASE_ID, 'DELETE FROM flights WHERE id = ?', [id]);
+          throw e;
+        }
       }
       tally.added++;
     } catch (e) {

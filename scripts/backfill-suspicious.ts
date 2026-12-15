@@ -5,7 +5,7 @@
  *
  * Same shape as backfill-takeoff-time.ts, which explains the choices in detail:
  *  - read the local corpus copy, not R2 (the account API is paced at ~3.8 req/s);
- *  - recompute each id from the same gunzip that feeds `extractMetadata`;
+ *  - recompute each track_hash from the same gunzip that feeds `extractMetadata`;
  *  - fall back to R2 only for D1 rows with no local file;
  *  - fold 500 rows into one `WITH v(...) AS (VALUES ...) UPDATE ... FROM v`, with
  *    every inlined literal validated first (see `d1Exec`).
@@ -32,10 +32,11 @@ import { availableParallelism } from 'node:os';
 import { gunzipSync } from 'node:zlib';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import IGCParser from 'igc-parser';
-import { extractMetadata, stripIdentifyingHeaders } from '../src/lib/igc.ts';
+import { FLIGHT_ID_RE } from '../src/lib/flight-id.ts';
+import { extractMetadata } from '../src/lib/igc.ts';
 import { SUSPICIOUS, TRACK_BITS, trackFixes, trackFlags } from '../src/lib/suspicious.ts';
 import { D1_DATABASE_ID, R2_BUCKET, loadEnvFile, d1Query, d1Exec, r2Get, runPool, type Creds } from './lib/cf-api.ts';
-import { findIgcFiles, sha256Hex } from './lib/local-igc.ts';
+import { findIgcFiles, trackHash } from './lib/local-igc.ts';
 
 const D1_PAGE_SIZE = 10_000;
 /** ~70 bytes of SQL per row, so 500 rows stay far under D1's 100 KB statement limit. */
@@ -43,9 +44,9 @@ const CHUNK_ROWS = 500;
 const MAX_CONSECUTIVE_FAILURES = 3;
 const WORKER_FLUSH = 2000;
 
-/** One local file: its id, and its track bits (0 when clean). */
+/** One local file: its track_hash, and its track bits (0 when clean). */
 interface Scanned {
-  id: string;
+  track: string;
   bits: number;
 }
 
@@ -79,7 +80,7 @@ function runWorker(): void {
       const text = new TextDecoder().decode(gunzipSync(readFileSync(path)));
       const bits = trackBits(text);
       if (bits == null) report.unusable++;
-      else report.rows.push({ id: sha256Hex(stripIdentifyingHeaders(text)), bits });
+      else report.rows.push({ track: trackHash(text), bits });
     } catch {
       report.unusable++;
     }
@@ -148,7 +149,7 @@ async function scanCorpus(args: Args): Promise<Map<string, number>> {
       return new Promise<void>((resolve, reject) => {
         const worker = new Worker(new URL(import.meta.url), { workerData: { paths: shard } });
         worker.on('message', (m: WorkerReport) => {
-          for (const r of m.rows) map.set(r.id, r.bits);
+          for (const r of m.rows) map.set(r.track, r.bits);
           scanned += m.scanned;
           unusable += m.unusable;
           if (scanned >= nextLog) {
@@ -161,30 +162,39 @@ async function scanCorpus(args: Args): Promise<Map<string, number>> {
       });
     }),
   );
-  console.log(`  ${map.size} local file(s) mapped to a flight id (${unusable} unusable, skipped).`);
+  console.log(`  ${map.size} distinct local track(s) (${unusable} unusable, skipped).`);
   return map;
 }
 
 // --- Phase B: every D1 row and its current flags ----------------------------------
-async function fetchAllFlags(creds: Creds): Promise<Map<string, number>> {
+async function fetchAllFlags(
+  creds: Creds,
+): Promise<{ current: Map<string, number>; tracks: Map<string, string | null> }> {
   const current = new Map<string, number>();
+  const tracks = new Map<string, string | null>();
   for (let offset = 0; ; offset += D1_PAGE_SIZE) {
-    const page = await d1Query<{ id: string; suspicious: number | null }>(
+    const page = await d1Query<{ id: string; suspicious: number | null; track_hash: string | null }>(
       creds,
       D1_DATABASE_ID,
-      'SELECT id, suspicious FROM flights ORDER BY id LIMIT ? OFFSET ?',
+      'SELECT id, suspicious, track_hash FROM flights ORDER BY id LIMIT ? OFFSET ?',
       [D1_PAGE_SIZE, offset],
     );
-    for (const r of page) current.set(r.id, r.suspicious ?? 0);
-    if (page.length < D1_PAGE_SIZE) return current;
+    for (const r of page) {
+      current.set(r.id, r.suspicious ?? 0);
+      tracks.set(r.id, r.track_hash);
+    }
+    if (page.length < D1_PAGE_SIZE) return { current, tracks };
   }
 }
 
 // --- Phase C: validate + write ----------------------------------------------------
-const ID_RE = /^[0-9a-f]{64}$/;
+interface Change {
+  id: string;
+  bits: number;
+}
 
-function chunkSql(rows: Scanned[]): string {
-  // Both values validated before inlining: the id against a strict hex pattern, the
+function chunkSql(rows: Change[]): string {
+  // Both values validated before inlining: the id against FLIGHT_ID_RE, the
   // bits as an integer inside TRACK_BITS (see the filter in main). NULLIF keeps a row
   // whose last bit was cleared at NULL, the "normal flight" value.
   const tuples = rows.map((r) => `('${r.id}',${r.bits})`).join(',');
@@ -207,15 +217,16 @@ async function main() {
   const local = await scanCorpus(args);
 
   console.log('Fetching every flight id and its flags from prod D1…');
-  const current = await fetchAllFlags(creds);
+  const { current, tracks } = await fetchAllFlags(creds);
+  const localBits = (id: string) => local.get(tracks.get(id) ?? '');
   const ids = [...current.keys()];
-  const misses = ids.filter((id) => !local.has(id));
+  const misses = ids.filter((id) => localBits(id) === undefined);
   console.log(`${ids.length} flight(s) in D1, ${misses.length} with no local file.`);
 
   // New track bits for every flight we could read, 0 included: 0 is what clears a stale bit.
   const resolved = new Map<string, number>();
   for (const id of ids) {
-    const bits = local.get(id);
+    const bits = localBits(id);
     if (bits !== undefined) resolved.set(id, bits);
   }
 
@@ -248,13 +259,13 @@ async function main() {
   const rows = all.filter(
     (r) =>
       (current.get(r.id)! & TRACK_BITS) !== r.bits &&
-      ID_RE.test(r.id) &&
+      FLIGHT_ID_RE.test(r.id) &&
       Number.isInteger(r.bits) &&
       (r.bits & ~TRACK_BITS) === 0,
   );
   console.log(`\n${rows.length} flight(s) whose track bits change; ${unresolved} unresolved.`);
 
-  const chunks: Scanned[][] = [];
+  const chunks: Change[][] = [];
   for (let i = 0; i < rows.length; i += CHUNK_ROWS) chunks.push(rows.slice(i, i + CHUNK_ROWS));
 
   if (args.dryRun) {

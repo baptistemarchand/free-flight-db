@@ -12,8 +12,8 @@
  * ~3.8 req/s (see cf-api.ts), so a GET per flight would take over half a day. Only
  * the handful of D1 rows with no local match fall back to R2.
  *
- * Local filenames carry no flight id, so the id has to be recomputed per file as
- * sha256(stripIdentifyingHeaders(gunzip(bytes))). That hash pass is unavoidable and
+ * Local filenames carry no flight id, so files are matched to rows by `track_hash`,
+ * recomputed per file from its gunzipped text. That hash pass is unavoidable and
  * dominates the local cost (~7 ms/file single-threaded, i.e. ~20 min for 186k), so it
  * runs across a worker_threads pool and its output is cached to JSONL — a second
  * invocation (the free-plan resume, a --limit smoke test) skips it entirely.
@@ -45,9 +45,10 @@ import { availableParallelism } from 'node:os';
 import { gunzipSync } from 'node:zlib';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import tzlookup from 'tz-lookup';
-import { extractMetadata, stripIdentifyingHeaders } from '../src/lib/igc.ts';
+import { FLIGHT_ID_RE } from '../src/lib/flight-id.ts';
+import { extractMetadata } from '../src/lib/igc.ts';
 import { D1_DATABASE_ID, R2_BUCKET, loadEnvFile, d1Query, d1Exec, r2Get, runPool, type Creds } from './lib/cf-api.ts';
-import { findIgcFiles, sha256Hex } from './lib/local-igc.ts';
+import { findIgcFiles, trackHash } from './lib/local-igc.ts';
 
 const D1_PAGE_SIZE = 10_000;
 /** Rows folded into one UPDATE. ~105 bytes of SQL each, so 500 ≈ 55 KB — comfortably
@@ -56,7 +57,7 @@ const CHUNK_ROWS = 500;
 /** A D1 error that repeats is structural (bad SQL, daily write cap), not transient —
  *  fetchRetry has already exhausted its backoff by the time one surfaces here. */
 const MAX_CONSECUTIVE_FAILURES = 3;
-const DEFAULT_CACHE = '.backfill-takeoff-cache.jsonl';
+const DEFAULT_CACHE = '.backfill-takeoff-cache-v2.jsonl';
 
 /** One resolved flight: what the two columns should be set to. */
 interface Resolved {
@@ -64,6 +65,9 @@ interface Resolved {
   h: number | null;
   tz: string | null;
 }
+
+/** One scanned local file, not tied to a flight yet. */
+type Scanned = Omit<Resolved, 'id'> & { track: string };
 
 // --- Worker: hash + parse a shard of the local corpus -----------------------------
 /** How many scanned files a worker batches before reporting back to the main thread. */
@@ -73,7 +77,7 @@ interface WorkerInput {
   paths: string[];
 }
 interface WorkerReport {
-  rows: Resolved[];
+  rows: Scanned[];
   scanned: number;
   unusable: number;
 }
@@ -81,7 +85,7 @@ interface WorkerReport {
 function runWorker(): void {
   const { paths } = workerData as WorkerInput;
   const port = parentPort!;
-  let rows: Resolved[] = [];
+  let rows: Scanned[] = [];
   let scanned = 0;
   let unusable = 0;
 
@@ -94,7 +98,7 @@ function runWorker(): void {
 
   for (const path of paths) {
     try {
-      // One gunzip serves both the id and the metadata. Don't reuse mapLocalIdsToPaths
+      // One gunzip serves both the id and the metadata. Don't reuse mapTrackHashesToPaths
       // from ./lib/local-igc.ts here: it returns paths only, forcing a second read and
       // gunzip of all 15 GB downstream.
       const text = new TextDecoder().decode(gunzipSync(readFileSync(path)));
@@ -102,10 +106,9 @@ function runWorker(): void {
       // A file extractMetadata rejects (junk HFDTE000000 dates, too few fixes) was never
       // a valid import, so it has no D1 row to backfill — skip rather than hash it.
       if (!res.ok) unusable++;
-      else
-        rows.push({ id: sha256Hex(stripIdentifyingHeaders(text)), h: res.meta.takeoff_hour, tz: res.meta.takeoff_tz });
+      else rows.push({ track: trackHash(text), h: res.meta.takeoff_hour, tz: res.meta.takeoff_tz });
     } catch {
-      unusable++; // unreadable or not gzip — same reasoning as mapLocalIdsToPaths
+      unusable++; // unreadable or not gzip — same reasoning as mapTrackHashesToPaths
     }
     scanned++;
     if (scanned >= WORKER_FLUSH) flush();
@@ -165,19 +168,19 @@ function parseArgs(argv: string[]): Args {
 
 // --- Phase A: scan the local corpus -----------------------------------------------
 /**
- * Hash + parse every local file across a worker pool, returning id → {h, tz}.
+ * Hash + parse every local file across a worker pool, returning track_hash → {h, tz}.
  *
  * Sharding is by stride (worker k takes indices k, k+N, …) rather than by contiguous
  * block: the corpus is sorted by filename, which starts with the flight date, and file
  * sizes drift a lot across eras — contiguous blocks would leave workers unbalanced.
  */
-async function scanCorpus(args: Args): Promise<Map<string, Resolved>> {
+async function scanCorpus(args: Args): Promise<Map<string, Scanned>> {
   const files = await findIgcFiles(args.dir, args.recursive);
   const paths = args.maxFiles == null ? files : files.slice(0, args.maxFiles);
   const n = Math.min(args.workers, paths.length);
   console.log(`Scanning ${paths.length} local file(s) across ${n} worker(s)…`);
 
-  const map = new Map<string, Resolved>();
+  const map = new Map<string, Scanned>();
   let scanned = 0;
   let unusable = 0;
   let nextLog = WORKER_FLUSH;
@@ -188,13 +191,13 @@ async function scanCorpus(args: Args): Promise<Map<string, Resolved>> {
       return new Promise<void>((resolve, reject) => {
         const worker = new Worker(new URL(import.meta.url), { workerData: { paths: shard } satisfies WorkerInput });
         worker.on('message', (m: WorkerReport) => {
-          // Last write wins on a duplicate id, matching upsertFlight — but the values
-          // are a pure function of the content the id hashes, so duplicates agree.
-          for (const r of m.rows) map.set(r.id, r);
+          // Last write wins between copies of one track. They agree, except when one copy
+          // has a wrong date that falls on the other side of a DST change.
+          for (const r of m.rows) map.set(r.track, r);
           scanned += m.scanned;
           unusable += m.unusable;
           if (scanned >= nextLog) {
-            console.log(`  …${scanned}/${paths.length} scanned (${map.size} ids, ${unusable} unusable)`);
+            console.log(`  …${scanned}/${paths.length} scanned (${map.size} tracks, ${unusable} unusable)`);
             nextLog = scanned + 10_000;
           }
         });
@@ -204,23 +207,23 @@ async function scanCorpus(args: Args): Promise<Map<string, Resolved>> {
     }),
   );
 
-  console.log(`  ${map.size} local file(s) mapped to a flight id (${unusable} unusable, skipped).`);
+  console.log(`  ${map.size} distinct local track(s) (${unusable} unusable, skipped).`);
   return map;
 }
 
 /** Reuse the JSONL cache if present; otherwise scan and write it. A partial scan is
  *  never cached — the file is only renamed into place once the pool finishes. */
-async function loadOrScan(args: Args): Promise<Map<string, Resolved>> {
+async function loadOrScan(args: Args): Promise<Map<string, Scanned>> {
   if (!args.refreshCache) {
     try {
       const text = await readFile(args.cache, 'utf8');
-      const map = new Map<string, Resolved>();
+      const map = new Map<string, Scanned>();
       for (const line of text.split('\n')) {
         if (!line) continue;
-        const r = JSON.parse(line) as Resolved;
-        map.set(r.id, r);
+        const r = JSON.parse(line) as Scanned;
+        map.set(r.track, r);
       }
-      console.log(`Using cached corpus scan: ${map.size} id(s) from ${args.cache} (--refresh-cache to rebuild).`);
+      console.log(`Using cached corpus scan: ${map.size} track(s) from ${args.cache} (--refresh-cache to rebuild).`);
       return map;
     } catch {
       // no cache yet (or it's unreadable) — fall through and scan
@@ -241,6 +244,7 @@ async function loadOrScan(args: Args): Promise<Map<string, Resolved>> {
 // --- Phase B: the rows that still need backfilling --------------------------------
 interface TargetRow {
   id: string;
+  track_hash: string | null;
   takeoff_lat: number;
   takeoff_lon: number;
 }
@@ -259,7 +263,7 @@ async function fetchTargets(creds: Creds, limit: number | null): Promise<TargetR
     const page = await d1Query<TargetRow>(
       creds,
       D1_DATABASE_ID,
-      'SELECT id, takeoff_lat, takeoff_lon FROM flights WHERE takeoff_tz IS NULL ORDER BY id LIMIT ? OFFSET ?',
+      'SELECT id, track_hash, takeoff_lat, takeoff_lon FROM flights WHERE takeoff_tz IS NULL ORDER BY id LIMIT ? OFFSET ?',
       [D1_PAGE_SIZE, offset],
     );
     rows.push(...page);
@@ -280,13 +284,12 @@ function tzFromCoords(lat: number, lon: number): string | null {
 }
 
 // --- Phase C: validate + write ----------------------------------------------------
-const ID_RE = /^[0-9a-f]{64}$/;
 /** Every tz-lookup output, including the Etc/GMT±n zones it returns over water. */
 const TZ_RE = /^[A-Za-z0-9_+\-/]{1,64}$/;
 
 /** SQL literal for one row, or null if any value fails its pattern (see d1Exec). */
 function valuesTuple(r: Resolved): string | null {
-  if (!ID_RE.test(r.id)) return null;
+  if (!FLIGHT_ID_RE.test(r.id)) return null;
   if (r.h != null && !(Number.isInteger(r.h) && r.h >= 0 && r.h <= 23)) return null;
   if (r.tz != null && !TZ_RE.test(r.tz)) return null;
   if (r.h == null && r.tz == null) return null; // nothing to write
@@ -329,9 +332,9 @@ async function main() {
   const misses: TargetRow[] = [];
 
   for (const t of targets) {
-    const hit = local.get(t.id);
+    const hit = t.track_hash == null ? undefined : local.get(t.track_hash);
     if (hit) {
-      resolved.push(hit);
+      resolved.push({ id: t.id, h: hit.h, tz: hit.tz });
       tally.local++;
     } else {
       misses.push(t);

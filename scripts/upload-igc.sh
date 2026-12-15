@@ -4,7 +4,7 @@
 #
 # Each file is one `POST /flights` request (the API ingests one file per request).
 # Dedup is by content hash, so re-running is safe and cheap: already-stored files
-# just return 200. Uses `find` (not a shell glob) so it handles huge directories.
+# just return 409. Uses `find` (not a shell glob) so it handles huge directories.
 #
 # Usage: scripts/upload-igc.sh -d DIR [-u BASE_URL] [-j JOBS] [--named]
 
@@ -27,7 +27,7 @@ Usage: upload-igc.sh -d DIR [-u BASE_URL] [-j JOBS] [--named]
   -h, --help        Show this help
 
 Prints "<http_code>  <file>" per upload, then a summary tally.
-  201 = added   200 = duplicate   400 = rejected   5xx = server error
+  201 = added   409 = duplicate   400 = rejected   5xx = server error
 EOF
 }
 
