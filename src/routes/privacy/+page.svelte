@@ -1,0 +1,143 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+
+  const CONTACT = 'baptiste@mrchnd.fr';
+</script>
+
+{#snippet title(text: string, id?: string)}
+  <h2 {id} class="mt-8 mb-4 text-xl font-semibold">{text}</h2>
+{/snippet}
+
+{#snippet link(href: string, text: string)}
+  <a class="text-blue-600 hover:underline" {href}>{text}</a>
+{/snippet}
+
+{#snippet p(content: Snippet)}
+  <p class="my-4 max-w-prose leading-relaxed">{@render content()}</p>
+{/snippet}
+
+<svelte:head>
+  <title>Privacy - Open IGC Database</title>
+</svelte:head>
+
+<h1 class="mb-4">Privacy</h1>
+
+{#snippet intro()}
+  This site publishes paragliding flights for anyone to use. A flight says where someone was and when, so it is personal
+  data, even without a name. This page says what we hold, why, and how to get it removed.
+{/snippet}
+{@render p(intro)}
+
+{@render title('Who is responsible')}
+{#snippet who()}
+  Baptiste Marchand runs this site and decides how the data is used. Write to
+  {@render link(`mailto:${CONTACT}`, CONTACT)} for anything on this page.
+{/snippet}
+{@render p(who)}
+
+{@render title('Remove a flight', 'removal')}
+{#snippet removal()}
+  If you want some of your flights removed, email {@render link(`mailto:${CONTACT}?subject=Flight%20removal`, CONTACT)} with
+  the links of the flights. You don't have to give a reason. You can also ask us to keep a flight and remove only the name.
+{/snippet}
+{@render p(removal)}
+<ul class="my-4 max-w-prose list-disc pl-5 leading-relaxed">
+  <li>We answer within one month. It's free.</li>
+  <li>
+    An anonymous flight carries nothing that links it to you, so we can't search for all your flights. Send the links,
+    or the date and takeoff of each flight. We may ask for something that shows the flight is yours, such as your own
+    copy of the file.
+  </li>
+  <li>
+    The flight is deleted from the site, the API and the zip of all flights. Database backups keep its metadata for up
+    to 30 more days.
+  </li>
+  <li>We can't take back copies that other people have already downloaded.</li>
+</ul>
+
+{@render title('What we hold')}
+<ul class="my-4 max-w-prose list-disc pl-5 leading-relaxed">
+  <li>
+    <strong>Flights, public.</strong> The IGC file (GPS track, date and time, glider and instrument models) and what we compute
+    from it: takeoff and landing, duration, altitude, scores and upload day.
+  </li>
+  <li>
+    <strong>Pilot names, public only if you ask.</strong> Flights are anonymized unless the uploader ticks the box to
+    publish the name. Then the file is published as it is, with everything the instrument wrote in it. {@render link(
+      '/faq',
+      'See what anonymizing removes',
+    )}. It doesn't hide the track, which can be enough to recognize a pilot.
+  </li>
+  <li><strong>Upload time.</strong> The site, the API and the zip show only the day.</li>
+  <li>
+    <strong>Visits.</strong> There are no accounts, cookies, ads or analytics. Our host receives your IP address and browser
+    details to deliver the pages and block attacks. We don't store them with the flights.
+  </li>
+</ul>
+
+{@render title('Where the flights come from')}
+{#snippet source()}
+  From pilots. Some upload them here, others gave us their files and we imported them in bulk, without names. If someone
+  uploaded your flight without your agreement, {@render link('#removal', 'ask for its removal')}.
+{/snippet}
+{@render p(source)}
+
+{@render title('Why we are allowed to')}
+<ul class="my-4 max-w-prose list-disc pl-5 leading-relaxed">
+  <li>
+    <strong>Names: consent</strong> (GDPR article 6.1.a). You can withdraw it at any time, and we remove the name. This doesn't
+    affect what was done before.
+  </li>
+  <li>
+    <strong>Tracks and visits: legitimate interest</strong> (article 6.1.f): offering an open dataset for research and the
+    sport, and running a secure site. You can object at any time, and we then remove the flight.
+  </li>
+</ul>
+{#snippet cc0()}
+  Uploading under CC0 gives up copyright. It doesn't give up any of your privacy rights.
+{/snippet}
+{@render p(cc0)}
+
+{@render title('Who receives the data')}
+<ul class="my-4 max-w-prose list-disc pl-5 leading-relaxed">
+  <li>
+    <strong>Everyone, anywhere in the world.</strong> Flights are public and can be downloaded in bulk. Whoever reuses them
+    is responsible for following data protection law themselves.
+  </li>
+  <li>
+    <strong>Cloudflare</strong> (United States) hosts the site, the files and the database. Transfers outside the
+    European Union rely on the EU-U.S. Data Privacy Framework and standard contractual clauses. {@render link(
+      'https://www.cloudflare.com/privacypolicy/',
+      'Privacy policy',
+    )}.
+  </li>
+  <li>
+    <strong>OpenStreetMap Foundation</strong> (United Kingdom) provides the map on flight pages. Your browser loads it
+    from their servers, so they receive your IP address and the area shown. Those servers are spread around the world. {@render link(
+      'https://osmfoundation.org/wiki/Privacy_Policy',
+      'Privacy policy',
+    )}.
+  </li>
+</ul>
+
+{@render title('How long')}
+{#snippet howLong()}
+  Flights stay for as long as the site exists, because a research dataset is useful over the long term, or until you ask
+  for their removal.
+{/snippet}
+{@render p(howLong)}
+
+{@render title('Your rights')}
+{#snippet rights()}
+  You can ask to see your data, get a copy, correct it, delete it, limit its use, or object to it. Write to
+  {@render link(`mailto:${CONTACT}`, CONTACT)}. If you are not happy with our answer, you can complain to your data
+  protection authority, in France the {@render link('https://www.cnil.fr/en', 'CNIL')}.
+{/snippet}
+{@render p(rights)}
+
+{#snippet auto()}
+  We don't make automated decisions about people. You are never required to upload a flight.
+{/snippet}
+{@render p(auto)}
+
+<p class="mt-8 text-sm text-gray-500">Last updated on 2026-12-16.</p>

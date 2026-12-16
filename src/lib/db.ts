@@ -95,11 +95,26 @@ export async function deleteFlight(db: D1Database, id: string): Promise<void> {
   await db.prepare('DELETE FROM flights WHERE id = ?').bind(id).run();
 }
 
+const DAY_S = 86400;
+
+/**
+ * Cut the upload and processing times to the day, for every row that leaves the server.
+ * One pilot's files are uploaded seconds apart, so exact times would group the flights of
+ * an anonymous pilot. D1 keeps the exact ones, which the processor's sweep needs.
+ */
+export function coarsenTimes<T extends Partial<Pick<Flight, 'uploaded_at' | 'processed_at'>>>(f: T): T {
+  const out = { ...f };
+  if (out.uploaded_at != null) out.uploaded_at -= out.uploaded_at % DAY_S;
+  if (out.processed_at != null) out.processed_at -= out.processed_at % DAY_S;
+  return out;
+}
+
 export async function getFlight(db: D1Database, id: string): Promise<(Flight & GliderName) | null> {
-  return db
+  const row = await db
     .prepare(`SELECT f.*, ${GLIDER_COLUMNS} FROM flights f ${GLIDER_JOIN} WHERE f.id = ?`)
     .bind(id)
     .first<Flight & GliderName>();
+  return row && coarsenTimes(row);
 }
 
 /**
@@ -317,7 +332,7 @@ export async function getFlightsPage(
     .bind(limit, offset)
     .all<Partial<Flight>>();
 
-  return { flights: results ?? [], total, limit, offset };
+  return { flights: (results ?? []).map(coarsenTimes), total, limit, offset };
 }
 
 /** Whitelisted sort keys → column, guarding against injection via the sort param. */
@@ -420,5 +435,5 @@ export async function searchFlights(db: D1Database, p: SearchParams): Promise<Se
     .bind(...args, limit, offset)
     .all<Flight & GliderName>();
 
-  return { flights: results ?? [], total };
+  return { flights: (results ?? []).map(coarsenTimes), total };
 }

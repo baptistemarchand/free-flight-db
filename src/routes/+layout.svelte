@@ -34,7 +34,7 @@
   {@render children()}
 </main>
 
-<footer></footer>
+<footer><a href="/privacy">Privacy</a></footer>
 
 <style>
   :global(html) {

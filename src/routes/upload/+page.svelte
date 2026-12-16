@@ -66,7 +66,7 @@
 
     let res: Response;
     try {
-      res = await fetch(`/flights${anonymous ? '?anonymous=1' : ''}`, {
+      res = await fetch(`/flights${anonymous ? '' : '?named=1'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream', ...prepared.headers },
         body: prepared.body,
@@ -213,7 +213,7 @@
     const fileInput = formEl.elements.namedItem('files') as HTMLInputElement;
     const files = fileInput.files ? [...fileInput.files].filter((f) => f.size > 0) : [];
     if (files.length === 0) return;
-    const anonymous = (formEl.elements.namedItem('anonymous') as HTMLInputElement | null)?.checked ?? false;
+    const anonymous = !(formEl.elements.namedItem('named') as HTMLInputElement | null)?.checked;
 
     submitting = true;
     requestError = null;
@@ -257,6 +257,11 @@
   Select one or more <code>.igc</code> files, or a <code>.zip</code> containing them. They become publicly available for anyone
   to download and use for research.
 </p>
+<p class="max-w-xl text-gray-700 mb-5">
+  The GPS track is always public, and may be enough to recognize the pilot even without a name. You can
+  <a class="text-blue-600 hover:underline" href="/privacy#removal">ask for a flight's removal</a> at any time: keep the links
+  shown after the upload, they are the easiest way to find your flights again.
+</p>
 
 <!-- JS path: handleSubmit fans out one request per file. Without JS the form posts
      normally to the server action (single batch request) as a fallback. -->
@@ -281,11 +286,11 @@
   />
 
   <label class="flex items-start gap-2 text-sm text-gray-600">
-    <input type="checkbox" name="anonymous" class="mt-0.5" />
+    <input type="checkbox" name="named" class="mt-0.5" />
     <span>
-      Upload anonymously — list the pilot as &ldquo;Anonymous&rdquo; and remove names, glider registration, instrument
-      serial number, comments and signature from the file. The GPS track stays public, and may be enough to recognize
-      you.
+      Publish the pilot's name. I am the pilot, or the pilot agreed. Otherwise the pilot is listed as
+      &ldquo;Anonymous&rdquo; and we <a class="text-blue-600 hover:underline" href="/faq">remove identifying details</a> from
+      the file.
     </span>
   </label>
 

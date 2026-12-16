@@ -3,6 +3,7 @@ import {
   DEFAULT_FLIGHTS_PAGE_SIZE,
   FLIGHT_COLUMNS,
   MAX_FLIGHTS_PAGE_SIZE,
+  coarsenTimes,
   getFlightsPage,
   type Flight,
   type FlightColumn,
@@ -99,8 +100,9 @@ export const GET: RequestHandler = async ({ platform, url }) => {
  * Public upload API: ingest a single raw .igc file sent as the request body
  * (e.g. `curl --data-binary @flight.igc -H "Content-Type: application/octet-stream"`).
  * The explicit content-type matters: curl's default (application/x-www-form-urlencoded)
- * trips SvelteKit's CSRF form-submission guard. Pass `?anonymous=1` to anonymize
- * the stored file (see `anonymizeIgc`) and list the pilot as "Anonymous". No auth — this endpoint is for scripts.
+ * trips SvelteKit's CSRF form-submission guard. The file is anonymized (see `anonymizeIgc`)
+ * and the pilot listed as "Anonymous" unless `?named=1` is passed. `?anonymous=1`, from
+ * when names were the default, still wins over it. No auth — this endpoint is for scripts.
  *
  * Responds 201 with the flight row plus `url`. Re-uploads are refused: 409 with `error`
  * and the existing flight's `id` and `url` when the same track is already stored (dedup
@@ -113,7 +115,7 @@ export const POST: RequestHandler = async ({ request, platform, url }) => {
   const buf = await request.arrayBuffer();
   if (buf.byteLength === 0) throw error(400, 'Empty request body — send the .igc file as the body.');
 
-  const anonymous = url.searchParams.get('anonymous') != null;
+  const anonymous = url.searchParams.get('named') !== '1' || url.searchParams.has('anonymous');
   const claimedHeader = request.headers.get(METADATA_HEADER);
   let claimedMetadata: unknown;
   if (claimedHeader != null) {
@@ -138,7 +140,7 @@ export const POST: RequestHandler = async ({ request, platform, url }) => {
   }
 
   return json(
-    { ...result.flight, processed_at: null, url: fileUrl(result.flight, platform.env, url.origin) },
+    { ...coarsenTimes(result.flight), processed_at: null, url: fileUrl(result.flight, platform.env, url.origin) },
     { status: 201 },
   );
 };

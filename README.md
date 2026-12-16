@@ -93,5 +93,10 @@ first build downloads every flight (~15 GB); the next ones only the new flights.
 - Uploads with too few valid fixes, unparseable content, or implausible coordinates are
   rejected. Files over 5 MB are rejected (IGC files are far smaller).
 - A production **rate-limit binding / WAF rule** should be added on the upload route.
-- Deferred by design: anonymity option (strip pilot headers), public JSON research API,
-  and optional map / altitude-chart visualization.
+
+## Personal data
+
+A flight is personal data, with or without a name. Uploads are anonymized by default
+(`?named=1` in the API to keep the name). Pilots ask for removals by email.
+
+See [docs/gdpr.md](docs/gdpr.md) for the record of processing.

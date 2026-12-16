@@ -23,7 +23,7 @@ Usage: upload-igc.sh -d DIR [-u BASE_URL] [-j JOBS] [--named]
   -u, --url BASE    Base URL of the app (default: https://igc.baptiste.app)
                     e.g. http://localhost:5174 for local dev
   -j, --jobs N      Number of parallel uploads (default: 8)
-      --named       Keep pilot names (default strips them: ?anonymous=1)
+      --named       Keep pilot names (sends ?named=1; the API anonymizes by default)
   -h, --help        Show this help
 
 Prints "<http_code>  <file>" per upload, then a summary tally.
@@ -46,7 +46,7 @@ done
 [ -d "$DIR" ] || { echo "error: not a directory: $DIR" >&2; exit 2; }
 
 URL="${URL_BASE%/}/flights"
-[ "$ANON" = 1 ] && URL="$URL?anonymous=1"
+[ "$ANON" = 0 ] && URL="$URL?named=1"
 
 count=$(find "$DIR" -maxdepth 1 -type f -name '*.igc' | wc -l | tr -d ' ')
 [ "$count" -gt 0 ] || { echo "no .igc files in $DIR" >&2; exit 1; }

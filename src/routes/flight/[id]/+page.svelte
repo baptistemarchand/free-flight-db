@@ -154,6 +154,10 @@
 
 <svelte:head>
   <title>Flight {f.flight_date}{f.pilot_name ? ` — ${f.pilot_name}` : ''} — Open IGC Database</title>
+  <!-- Searching a pilot's name on the web should not lead to where they flew. -->
+  {#if f.pilot_name && f.pilot_name !== 'Anonymous'}
+    <meta name="robots" content="noindex" />
+  {/if}
 </svelte:head>
 
 {#if f.processed_at == null}
@@ -240,3 +244,7 @@
 <a class="mt-5 inline-block rounded-lg bg-blue-600 px-6 py-2 text-white" href={data.downloadUrl} download
   >Download .igc</a
 >
+
+<p class="mt-5 text-sm text-gray-500">
+  Is this your flight? <a class="text-blue-600 hover:underline" href="/privacy#removal">Ask for its removal</a>.
+</p>

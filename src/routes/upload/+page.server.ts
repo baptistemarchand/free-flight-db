@@ -22,9 +22,8 @@ export const actions: Actions = {
     if (files.length === 0) return fail(400, { error: 'No files selected.' });
     if (files.length > MAX_FILES) return fail(400, { error: `Too many files (max ${MAX_FILES}).` });
 
-    // Applies to every file in this submission: strip identifying details and
-    // list the pilot as "Anonymous".
-    const anonymous = form.get('anonymous') != null;
+    // Applies to every file in this submission. Names are published only on request.
+    const anonymous = form.get('named') == null;
 
     const now = Math.floor(Date.now() / 1000);
     const results: FileResult[] = [];

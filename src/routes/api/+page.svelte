@@ -10,9 +10,7 @@
 
 <h1 class="mb-4">API</h1>
 
-<p class="mb-10 text-gray-600">
-  No API key or authentication is required.
-</p>
+<p class="mb-10 text-gray-600">No API key or authentication is required.</p>
 
 <h2 class="mt-12 mb-4 text-xl font-semibold">
   <code class="font-mono">GET /flights</code>
@@ -115,7 +113,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
     <tbody class="[&_td]:border-b [&_td]:border-gray-100 [&_td]:px-2.5 [&_td]:py-1.5">
       <tr><td><code>id</code></td><td>string</td><td>Flight identifier, random (also the file name)</td></tr>
       <tr><td><code>flight_date</code></td><td>string</td><td>Flight date, <code>YYYY-MM-DD</code></td></tr>
-      <tr><td><code>pilot_name</code></td><td>string | null</td><td>Pilot name from the IGC header</td></tr>
+      <tr><td><code>pilot_name</code></td><td>string | null</td><td>Pilot name, or <code>Anonymous</code></td></tr>
       <tr><td><code>takeoff_lat</code></td><td>number</td><td>Takeoff latitude</td></tr>
       <tr><td><code>takeoff_lon</code></td><td>number</td><td>Takeoff longitude</td></tr>
       <tr><td><code>landing_lat</code></td><td>number</td><td>Landing latitude</td></tr>
@@ -211,7 +209,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
       "point_count": 5431,
       "glider_type": "Ozone Zeno 2",
       "size_bytes": 184320,
-      "uploaded_at": 1718460000,
+      "uploaded_at": 1718409600,
       "takeoff_hour": 14,
       "takeoff_tz": "Europe/Paris",
       "score_xcontest": 113.61,
@@ -231,9 +229,10 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
 </p>
 
 <p class="my-4 leading-relaxed">
-  Add <code class="font-mono">?anonymous=1</code> to list the pilot as
-  <code class="font-mono">Anonymous</code> and remove identifying details from the stored file: pilot, crew, glider registration
-  and competition id headers, instrument serial number, comments and signature. The GPS track is kept as is.
+  By default the pilot is listed as <code class="font-mono">Anonymous</code> and identifying details are
+  <a class="text-blue-600 hover:underline" href="/faq">removed from the stored file</a>. The GPS track is kept as is.
+  Add
+  <code class="font-mono">?named=1</code> to publish the file unchanged, with the pilot's name: only do it if the pilot agreed.
 </p>
 
 <h3 class="mt-8 mb-3 text-base font-semibold">Example</h3>
@@ -273,7 +272,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
     >{`{
   "id": "7k2m9xqd",
   "flight_date": "2024-06-15",
-  "pilot_name": "Jane Doe",
+  "pilot_name": "Anonymous",
   "takeoff_lat": 45.9237,
   "takeoff_lon": 6.8694,
   "landing_lat": 45.8992,
@@ -283,7 +282,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
   "point_count": 5431,
   "glider_type": "Ozone Zeno 2",
   "size_bytes": 184320,
-  "uploaded_at": 1718460000,
+  "uploaded_at": 1718409600,
   "takeoff_hour": 14,
   "takeoff_tz": "Europe/Paris",
   "url": "https://…/7k2m9xqd.igc"

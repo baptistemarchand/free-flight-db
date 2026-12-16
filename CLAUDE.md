@@ -88,8 +88,16 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
   others copy the pilot header), cuts the `A` record to the manufacturer code (a serial
   links all flights of one device), and drops the `G` signature (put a guessed name back,
   and a valid signature confirms it). Glider _type_ GTY is kept on purpose (searchable, not
-  identifying). `pilot_name` is set to `"Anonymous"`. It must never touch B records:
+  identifying). It also blanks a `CCL` header that holds a 6+ digit number (XSR instruments write a
+  persistent id there, ~5% of the corpus) and drops lines that start with no letter. `pilot_name` is set to `"Anonymous"`. It must never touch B records:
   `track_hash` relies on them.
+- **Uploads are anonymous by default** (GDPR article 25): the name needs the `named` box, or
+  `?named=1` in the API. Don't go back to an opt-out. `?anonymous=1` is still accepted.
+- **Rows leaving the server go through `coarsenTimes`** (`src/lib/db.ts`): `uploaded_at` and
+  `processed_at` are cut to the day, because files uploaded seconds apart are one pilot's. D1
+  keeps the exact values. Any new query or export of these columns needs it.
+- **Removals are asked for by email**, as `/privacy` and `/faq` say. Keep `/privacy` and
+  `docs/gdpr.md` in sync with what the code does.
 - **Metadata is parsed once, at upload** (`extractMetadata` in `src/lib/igc.ts`, via
   `igc-parser`) — in the **browser** for the upload page, on the Worker for API and
   no-JS uploads (see the trusted-metadata invariant below). Track points are never stored — D1 holds only the metadata columns
@@ -380,7 +388,7 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
 - `src/routes/flights/+server.ts` — public JSON API: `GET` returns one page of
   flights (default & max 1000 via `limit`, `offset` to skip ahead), with a `next`
   URL in the response for iterating the full dataset; `POST` ingests one `.igc`
-  from the request body (`?anonymous=1`), no auth.
+  from the request body (anonymized unless `?named=1`), no auth.
   **`GET` is sparse by default**: each item carries only `url` unless `?fields=`
   asks for more (`fields=all` for the whole row, else a comma-separated subset of
   `FLIGHT_COLUMNS` + `url`). This is a deliberate cost decision — the free-tier

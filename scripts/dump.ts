@@ -37,7 +37,14 @@ import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { decode, encode, IgczError, version as igczFormat } from '@baptistemrchnd/igcz';
-import { FLIGHT_COLUMNS, GLIDER_COLUMNS, GLIDER_JOIN, type Flight, type GliderName } from '../src/lib/db.ts';
+import {
+  FLIGHT_COLUMNS,
+  GLIDER_COLUMNS,
+  GLIDER_JOIN,
+  coarsenTimes,
+  type Flight,
+  type GliderName,
+} from '../src/lib/db.ts';
 import { FLIGHT_ID_RE } from '../src/lib/flight-id.ts';
 import { formatBytes } from '../src/lib/format.ts';
 import { IGCZ_BIN, IGCZ_DOWNLOADS, IGCZ_INSTALL, IGCZ_RELEASE } from '../src/lib/igcz.ts';
@@ -85,7 +92,7 @@ const DESCRIPTIONS: Partial<Record<CsvColumn, string>> = {
   point_count: 'Number of GPS fixes',
   glider_type: 'Glider as written in the file, empty if unknown',
   size_bytes: 'Size of the decoded .igc file',
-  uploaded_at: 'Upload time, seconds since 1970-01-01 UTC',
+  uploaded_at: 'Upload day (00:00 UTC), seconds since 1970-01-01',
   takeoff_hour: 'Local hour at takeoff, 0 to 23',
   takeoff_tz: 'Time zone at takeoff, for example Europe/Paris',
   score_xcontest: 'XC score in points under XContest rules',
@@ -258,7 +265,7 @@ async function fetchRows(creds: Creds, limit: number | null): Promise<Row[]> {
        ORDER BY f.id LIMIT ?`,
       [after, D1_PAGE_SIZE],
     );
-    rows.push(...page);
+    rows.push(...page.map(coarsenTimes));
     if (limit != null && rows.length >= limit) return rows.slice(0, limit);
     if (page.length < D1_PAGE_SIZE) return rows;
     after = page[page.length - 1].id;
@@ -328,6 +335,10 @@ function readme(m: Pick<Manifest, 'flight_count' | 'uncompressed_bytes' | 'skipp
 https://igc.baptiste.app
 
 ${m.flight_count.toLocaleString('en')} paragliding flights, as of ${date}. Public domain (CC0).
+
+These are real people's flights. CC0 waives copyright, not privacy: if you use this data,
+data protection law such as the GDPR applies to you. Don't try to identify pilots, and
+use the latest zip: flights removed at a pilot's request are gone from it.
 
   flights/<year>/<id>.igcz   one file per flight
   flights.csv                one line per flight, columns below

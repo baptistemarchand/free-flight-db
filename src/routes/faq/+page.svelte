@@ -6,12 +6,14 @@
 
 <h2 class="mt-8 mb-4 text-xl font-semibold">How do you anonymize the data?</h2>
 
-<p class="my-4 leading-relaxed">We remove these from the file:</p>
+<p class="my-4 leading-relaxed">
+  Every flight is anonymized, unless you tick the box to publish the pilot's name. We remove these from the file:
+</p>
 
 <ul class="my-4 list-disc pl-5 leading-relaxed">
   <li>the names of the pilot and passenger</li>
   <li>the glider's registration and competition number</li>
-  <li>the instrument's serial number</li>
+  <li>the instrument's serial number, and the id that some instruments hide in the competition class</li>
   <li>all comments</li>
   <li>the digital signature, because it can be used to check a guessed name</li>
 </ul>
@@ -21,4 +23,19 @@
 <p class="my-4 leading-relaxed">
   This happens in your browser, before the file is sent. If you use the API, it happens on our server, before the file
   is saved. The original file is never stored.
+</p>
+
+<h2 class="mt-8 mb-4 text-xl font-semibold">Can someone still recognize me?</h2>
+
+<p class="my-4 leading-relaxed">
+  Yes, it's possible. The track shows where and when you flew, so someone who knows that, or who finds the same flight
+  under your name on another site, can tell that it's yours.
+</p>
+
+<h2 class="mt-8 mb-4 text-xl font-semibold">How do I remove a flight?</h2>
+
+<p class="my-4 leading-relaxed">
+  Email <a class="text-blue-600 hover:underline" href="mailto:baptiste@mrchnd.fr?subject=Flight%20removal"
+    >baptiste@mrchnd.fr</a
+  > with the links of the flights you want removed. You don't have to give a reason.
 </p>
