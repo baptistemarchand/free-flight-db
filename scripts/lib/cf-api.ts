@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 // --- Prod resource ids (from wrangler.toml) --------------------------------------
 export const D1_DATABASE_ID = '0b6f991e-6fb8-4fbc-90fb-600aa020f175';
 export const R2_BUCKET = 'open-igc';
+export const R2_PUBLIC_URL = 'https://igc-files.baptiste.app';
 
 const API_BASE = 'https://api.cloudflare.com/client/v4';
 

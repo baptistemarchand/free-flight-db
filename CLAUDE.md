@@ -12,6 +12,7 @@ npm run check                                         # svelte-check (typecheck)
 npm run format                                        # prettier --write
 npx wrangler d1 migrations apply open-igc-db --local  # create/refresh local D1
 npm run stats:local                                   # refresh the /stats snapshot (stats:remote for prod)
+npm run dump:build                                    # make the zip of all flights, then dump:publish
 npm run processor:dev                                 # queue consumer on :8788, same local state
 npm run check:processor                               # typecheck workers/processor — run before done
 npm run processor:deploy                              # deploy the consumer (the app deploys separately)
@@ -182,6 +183,25 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   read time (`getStats`), so a relabel shows up without a recompute. `getStats` throws if
   the row is missing, same policy as `getFlightCount`. Values are raw maxima: no outlier
   filtering, so a GPS glitch would own "highest"/"longest" until fixed in the data.
+- **The zip of all flights is made by hand, on a laptop** (`scripts/dump.ts`): `dump:build`
+  writes `.dump/open-igc-database-<date>.zip`, `dump:publish` uploads it to R2 under
+  `dumps/` and updates the one-row `dump` table (migration 0014) that the home and API
+  pages read. No row, no link. Nothing rebuilds it automatically.
+  - **Flights come from R2, never from `igc_gz/`**: local files still hold the names of
+    pilots who are anonymous on the site. Same filter as `/browse` (processed, not
+    suspicious).
+  - Flights are stored as `.igcz` (~5x smaller than R2's gzip), each one decoded and
+    compared first. The few that igcz refuses are left out; a failed download, or igcz
+    crashing, fails the build instead, so that it can't publish an incomplete zip.
+  - Encoded flights are cached in `.dump/igcz-v<format>/`, which is safe because a stored
+    file never changes. **Anything that rewrites R2 objects in place must delete that
+    folder**, or the next zip ships the old bytes.
+  - **Removing a flight from the site doesn't remove it from the zips already online.**
+    Rebuild, publish with `--overwrite` if needed, and delete the older zip. Same for
+    `scripts/empty-db.sh`: it leaves `dumps/` and the `dump` row in place.
+  - igcz refuses files of another format version. When upgrading the npm package to a new
+    format, update `IGCZ_RELEASE` (`src/lib/igcz.ts`) too: the site and the zip's README
+    both tell users to install that release.
 - **`suspicious` is a bitmask of glitch reasons, NULL for normal flights** (bits in
   `src/lib/suspicious.ts`, never renumbered). Only workers/processor writes it, never the
   upload, so neither the browser nor a client can set a bit. `/stats` and `/browse`
@@ -342,6 +362,7 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   `SORT_COLUMNS` (never interpolate a raw sort param); filters use bound `?` params.
   `getFlightsPage` expects `limit`/`offset` already bounded by the caller.
   `getFlightCount` is the cached row count — read the invariant above before touching it.
+- `src/lib/dump.ts` — `getDumpLink`, the published zip and its URL, for the home and API pages.
 - `src/lib/params.ts` — `intParam` and `fieldsParam`, the one place query params get
   validated. `intParam`: absent → the supplied default; anything else must match
   `/^\d+$/` and sit within `[min, max]` or it throws `error(400, …)`. `fieldsParam`

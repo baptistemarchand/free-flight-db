@@ -1,3 +1,11 @@
+<script lang="ts">
+  import { formatBytes, formatEpochDate } from '$lib/format';
+  import type { PageProps } from './$types';
+
+  const { data }: PageProps = $props();
+  const dump = $derived(data.dump);
+</script>
+
 <h1 class="mt-4">Open IGC Database</h1>
 
 <p class="max-w-prose text-2xl text-gray-600 my-16">
@@ -14,4 +22,20 @@
     <h2 class="font-semibold text-xl text-blue-600">Upload flights &rarr;</h2>
     <p class="text-gray-500">Add one or many IGC files to the public database.</p>
   </a>
+  {#if dump}
+    <div class="rounded-lg border border-gray-300 p-5 sm:col-span-2">
+      <h2 class="font-semibold text-xl">
+        <a class="text-blue-600 hover:underline" href={dump.url}>Download everything &darr;</a>
+      </h2>
+      <p class="text-gray-500">
+        {dump.flight_count.toLocaleString('en')} flights and their metadata in one zip, {formatBytes(dump.size_bytes)}.
+        Made on {formatEpochDate(dump.created_at)}, without the flights that have GPS glitches.
+      </p>
+      <p class="mt-2 text-gray-500">
+        Flights are in a compact format: <a class="text-blue-600 hover:underline" href="/api#download"
+          >how to get the .igc files back</a
+        >.
+      </p>
+    </div>
+  {/if}
 </div>

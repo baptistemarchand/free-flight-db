@@ -27,3 +27,4 @@ backfill-takeoff-run.log
 
 igc_gz
 .backfill-takeoff-cache*
+.dump

@@ -35,9 +35,9 @@ export interface GliderName {
 
 /** Joins the curated glider name, as `GliderName`, onto `flights f`. Two primary-key
  *  lookups per row. */
-const GLIDER_JOIN = `LEFT JOIN glider_aliases ga ON ga.id = f.glider_alias_id
+export const GLIDER_JOIN = `LEFT JOIN glider_aliases ga ON ga.id = f.glider_alias_id
   LEFT JOIN gliders g ON g.id = ga.glider_id`;
-const GLIDER_COLUMNS = 'g.brand AS glider_brand, g.model AS glider_model';
+export const GLIDER_COLUMNS = 'g.brand AS glider_brand, g.model AS glider_model';
 
 /** A flight as an upload produces it. */
 export type NewFlight = Omit<Flight, ProcessedColumns | 'track_hash'> & { track_hash: string };
@@ -201,6 +201,22 @@ export async function getStats(db: D1Database): Promise<Stats> {
     perGlider: JSON.parse(row.per_glider) as GliderScore[],
     bestPerYear: (JSON.parse(row.best_per_year) as Stats['bestPerYear']).sort((a, b) => a.year.localeCompare(b.year)),
   };
+}
+
+/** The downloadable zip of the whole database (migration 0014, scripts/dump.ts). */
+export interface Dump {
+  key: string;
+  created_at: number;
+  flight_count: number;
+  size_bytes: number;
+  uncompressed_bytes: number;
+}
+
+/** Null when no zip has been published yet. */
+export async function getDump(db: D1Database): Promise<Dump | null> {
+  return db
+    .prepare('SELECT key, created_at, flight_count, size_bytes, uncompressed_bytes FROM dump WHERE id = 1')
+    .first<Dump>();
 }
 
 /**

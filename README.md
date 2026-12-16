@@ -76,10 +76,22 @@ Type-check: `npm run check` and `npm run check:processor`.
    limit), then build & deploy the app: `npm run build` then deploy per your Cloudflare
    Pages/Workers setup.
 
+## Zip of all flights
+
+The home page links to one zip with every flight and a `flights.csv`. It is made by hand:
+
+```sh
+npm run dump:build     # writes .dump/open-igc-database-<date>.zip
+npm run dump:publish   # uploads it to R2 and updates the link (--dry-run to preview)
+```
+
+It needs `scripts/import.env` (see `scripts/dump.ts`), `zip`, `unzip` and `rclone`. The
+first build downloads every flight (~15 GB); the next ones only the new flights.
+
 ## Notes & possible future work
 
 - Uploads with too few valid fixes, unparseable content, or implausible coordinates are
   rejected. Files over 5 MB are rejected (IGC files are far smaller).
 - A production **rate-limit binding / WAF rule** should be added on the upload route.
 - Deferred by design: anonymity option (strip pilot headers), public JSON research API,
-  a bulk dataset dump, and optional map / altitude-chart visualization.
+  and optional map / altitude-chart visualization.
