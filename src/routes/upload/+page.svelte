@@ -2,7 +2,7 @@
   import type { PageProps } from './$types';
   import { isZip, listZipEntries } from '$lib/zip';
   import { gunzipCapped, gzip, isGzip } from '$lib/gzip';
-  import { extractMetadata, METADATA_HEADER } from '$lib/igc';
+  import { anonymizeIgc, extractMetadata, METADATA_HEADER } from '$lib/igc';
 
   let { form }: PageProps = $props();
 
@@ -61,7 +61,7 @@
       };
     }
 
-    const prepared = await prepare(body);
+    const prepared = await prepare(body, anonymous);
     if ('error' in prepared) return { name: file.name, status: 'error', error: prepared.error };
 
     let res: Response;
@@ -101,18 +101,24 @@
    * much. So the page parses (same `extractMetadata` as the server) and sends the result
    * in a header, and gzips the body; the Worker only inflates, hashes and shape-checks.
    * Glitch checks are not part of this: they run later, in workers/processor.
-   * Anonymous files are sent as they are: the Worker anonymizes every one anyway, since
+   * Anonymous files are cleaned before parsing, so that neither the body nor the metadata
+   * header takes the pilot's name off this device. The Worker still anonymizes them, since
    * any client can call the API. A file that fails to parse is reported without a request.
    */
   async function prepare(
     buf: ArrayBuffer,
+    anonymous: boolean,
   ): Promise<{ body: ArrayBuffer; headers: Record<string, string> } | { error: string }> {
     if (isGzip(buf)) {
       const inflated = await gunzipCapped(buf, MAX_UPLOAD_BYTES).catch(() => null);
       if (!inflated) return { error: 'Corrupt or oversized gzip file.' };
       buf = inflated;
     }
-    const text = new TextDecoder().decode(buf);
+    let text = new TextDecoder().decode(buf);
+    if (anonymous) {
+      text = anonymizeIgc(text);
+      buf = new TextEncoder().encode(text).buffer;
+    }
     const parsed = extractMetadata(text);
     if (!parsed.ok) return { error: parsed.error };
     const headers = { [METADATA_HEADER]: encodeURIComponent(JSON.stringify(parsed.meta)) };
