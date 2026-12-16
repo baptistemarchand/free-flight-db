@@ -1,12 +1,5 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { formatBytes, formatEpochDate } from '$lib/format';
-  import { IGCZ_BIN, IGCZ_DOWNLOADS, IGCZ_INSTALL } from '$lib/igcz';
-  import type { PageProps } from './$types';
-
-  const { data }: PageProps = $props();
-  const dump = $derived(data.dump);
-  const zip = $derived(dump?.url.split('/').pop());
 
   const origin = $derived(page.url.origin);
 </script>
@@ -17,39 +10,9 @@
 
 <h1 class="mb-4">API</h1>
 
-<p class="mb-10 text-gray-600">No API key or authentication is required.</p>
-
-{#if dump}
-  <h2 id="download" class="mt-12 mb-4 text-xl font-semibold">Want everything? Take the zip</h2>
-
-  <p class="my-4 leading-relaxed">
-    <a class="text-blue-600 hover:underline" href={dump.url}>{zip}</a> has {dump.flight_count.toLocaleString('en')} flights
-    ({formatBytes(dump.size_bytes)}) and a <code class="font-mono">flights.csv</code> with their metadata. It's much
-    faster than paging through the API. It was made on {formatEpochDate(dump.created_at)}, without the flights that have
-    GPS glitches and the few that its format can't store: for those, and for newer flights, use the API.
-  </p>
-
-  <p class="my-4 leading-relaxed">
-    Flights are stored in <a class="text-blue-600 hover:underline" href="https://github.com/baptistemarchand/igcz"
-      >IGCZ</a
-    >, a compact format that gives back the exact <code class="font-mono">.igc</code> files. They take {formatBytes(
-      dump.uncompressed_bytes,
-    )} once unpacked. On Linux and macOS:
-  </p>
-
-  <pre class="my-5 overflow-x-auto rounded-lg border border-gray-200 bg-gray-50 p-5"><code
-      class="font-mono text-sm whitespace-pre"
-      >{`curl -C - -O ${dump.url}
-unzip ${zip} -d open-igc-database
-${IGCZ_INSTALL}
-${IGCZ_BIN} decode open-igc-database/flights igc`}</code
-    ></pre>
-
-  <p class="my-4 leading-relaxed">
-    If the download stops, run the first command again: it resumes. For Windows, get igcz from its
-    <a class="text-blue-600 hover:underline" href={IGCZ_DOWNLOADS}>release page</a>.
-  </p>
-{/if}
+<p class="mb-10 text-gray-600">
+  No API key or authentication is required.
+</p>
 
 <h2 class="mt-12 mb-4 text-xl font-semibold">
   <code class="font-mono">GET /flights</code>
@@ -103,12 +66,6 @@ ${IGCZ_BIN} decode open-igc-database/flights igc`}</code
   Fields come back in the order listed in the table, whatever order you ask for them in, and
   <code class="font-mono">fields</code> is carried over into the <code class="font-mono">next</code> URL — so paging keeps
   your selection without you re-adding it.
-</p>
-
-<p class="my-4 leading-relaxed rounded-lg border border-amber-200 bg-amber-50 p-4">
-  <strong class="font-semibold">Changed:</strong> this endpoint used to return every field by default. If you have an
-  existing integration that reads anything other than <code class="font-mono">url</code>, add
-  <code class="font-mono">?fields=all</code> to restore the old response, or better, list just the fields you use.
 </p>
 
 <h3 class="mt-8 mb-3 text-base font-semibold">Examples</h3>

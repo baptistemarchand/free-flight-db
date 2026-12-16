@@ -3,7 +3,7 @@ import { getDump, type Dump } from '$lib/db';
 /**
  * The published zip with its download link, or null when there is nothing to link to: no
  * zip yet, or no public R2 domain (the zip is never streamed through the Worker). A D1 error
- * also gives null: the home page and the API docs must not go down for an optional link.
+ * also gives null: the home page and the download page must not go down for an optional link.
  */
 export async function getDumpLink(env: App.Platform['env'] | undefined): Promise<(Dump & { url: string }) | null> {
   const base = env?.R2_PUBLIC_URL?.replace(/\/$/, '');
