@@ -311,6 +311,27 @@
   {/if}
 </form>
 
+<section class="mt-8 max-w-xl">
+  <h2 class="mb-3 font-bold">Import from XContest in 3 clicks</h2>
+  <ol class="list-decimal space-y-1 pl-5 text-gray-700">
+    <li>
+      Go to <a href="https://www.xcontest.org/world/en/my-flights/" target="_blank" rel="noreferrer"
+        >xcontest.org/world/en/my-flights</a
+      >
+    </li>
+    <li>
+      Click on &ldquo;ALL IGC&rdquo;, it will download a zip file
+      <img
+        src="/xcontest-all-igc.png"
+        alt="The Export and Download links on XContest, with ALL IGC at the end of the Download line"
+        width="326"
+        class="my-3 rounded-md border border-gray-200"
+      />
+    </li>
+    <li>Click the file select above and choose the zip file you downloaded</li>
+  </ol>
+</section>
+
 {#if requestError}
   <p class="mt-4 rounded-md bg-red-50 px-3 py-2 text-red-700">{requestError}</p>
 {:else if form?.error}
