@@ -10,6 +10,7 @@
     { href: '/stats', label: 'Stats' },
     { href: '/upload', label: 'Upload' },
     { href: '/api', label: 'API' },
+    { href: '/faq', label: 'FAQ' },
   ];
 </script>
 
@@ -62,6 +63,8 @@
     margin: 0 auto;
     padding: 0.75rem 1rem;
     display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
     align-items: center;
     justify-content: space-between;
   }
@@ -70,8 +73,11 @@
     text-decoration: none;
     color: #1a1a1a;
   }
+  .links {
+    display: flex;
+    gap: 1rem;
+  }
   .links a {
-    margin-left: 1rem;
     text-decoration: none;
     color: #555;
   }
