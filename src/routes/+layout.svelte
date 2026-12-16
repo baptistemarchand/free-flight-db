@@ -9,6 +9,7 @@
     { href: '/browse', label: 'Browse' },
     { href: '/stats', label: 'Stats' },
     { href: '/upload', label: 'Upload' },
+    { href: '/download', label: 'Download' },
     { href: '/api', label: 'API' },
     { href: '/faq', label: 'FAQ' },
   ];
