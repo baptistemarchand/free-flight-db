@@ -297,7 +297,10 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   - `gunzipCapped` stops at `MAX_FILE_BYTES` of _output_: the 5 MB check on the body
     alone would let a 20 KB gzip bomb expand to gigabytes on the Worker.
   - **Anonymous uploads** are the exception: the Worker anonymizes and gzips them itself,
-    whatever the client did. Never trust a client to have anonymized the file.
+    whatever the client did. The upload page already cleans them, so that the original
+    never leaves the device, but API and no-JS uploads arrive untouched. Don't store the
+    client's gzip even when its content is clean: a gzip header can hold the original
+    file name, which often contains the pilot's.
 - **The upload page's metadata is trusted, not verified** (glitch checks are no longer
   part of it: they run in the processor). Browser gzip alone changed
   nothing measurable in prod: Cloudflare analytics showed successful uploads at a
