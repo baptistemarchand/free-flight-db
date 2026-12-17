@@ -80,7 +80,7 @@ const CSV_COLUMNS: CsvColumn[] = [
 ];
 
 const DESCRIPTIONS: Partial<Record<CsvColumn, string>> = {
-  id: 'Flight id, as in https://igc.baptiste.app/flight/<id>',
+  id: 'Flight id, as in https://free-flight-db.org/flight/<id>',
   flight_date: 'Date of the flight in UTC, YYYY-MM-DD',
   pilot_name: 'Pilot name from the file, "Anonymous" for anonymous uploads, empty if unknown',
   takeoff_lat: 'Latitude of the first fix, degrees',
@@ -332,7 +332,7 @@ function readme(m: Pick<Manifest, 'flight_count' | 'uncompressed_bytes' | 'skipp
     return `  ${c.padEnd(width)}${text}`;
   }).join('\n');
   return `Open IGC Database
-https://igc.baptiste.app
+https://free-flight-db.org
 
 ${m.flight_count.toLocaleString('en')} paragliding flights, as of ${date}. Public domain (CC0).
 

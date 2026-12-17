@@ -27,4 +27,4 @@ queue = "flight-processing"
 # route which streams from the bucket binding). In production set it to the bucket's
 # public custom domain, e.g. "https://files.example.org", so downloads link straight to R2.
 [vars]
-R2_PUBLIC_URL = "https://igc-files.baptiste.app"
+R2_PUBLIC_URL = "https://files.free-flight-db.org"

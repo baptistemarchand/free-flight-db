@@ -11,7 +11,7 @@
 set -uo pipefail
 
 DIR=""
-URL_BASE="https://igc.baptiste.app"
+URL_BASE="https://free-flight-db.org"
 JOBS=8
 ANON=1
 
@@ -20,7 +20,7 @@ usage() {
 Usage: upload-igc.sh -d DIR [-u BASE_URL] [-j JOBS] [--named]
 
   -d, --dir DIR     Directory containing .igc files (required)
-  -u, --url BASE    Base URL of the app (default: https://igc.baptiste.app)
+  -u, --url BASE    Base URL of the app (default: https://free-flight-db.org)
                     e.g. http://localhost:5174 for local dev
   -j, --jobs N      Number of parallel uploads (default: 8)
       --named       Keep pilot names (sends ?named=1; the API anonymizes by default)
