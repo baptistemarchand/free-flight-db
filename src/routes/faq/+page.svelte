@@ -1,5 +1,5 @@
 <svelte:head>
-  <title>FAQ — Open IGC Database</title>
+  <title>FAQ — Free Flight Database</title>
 </svelte:head>
 
 <h1 class="mb-4">FAQ</h1>

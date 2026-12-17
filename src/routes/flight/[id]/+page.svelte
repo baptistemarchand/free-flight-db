@@ -153,7 +153,7 @@
 </script>
 
 <svelte:head>
-  <title>Flight {f.flight_date}{f.pilot_name ? ` — ${f.pilot_name}` : ''} — Open IGC Database</title>
+  <title>Flight {f.flight_date}{f.pilot_name ? ` — ${f.pilot_name}` : ''} — Free Flight Database</title>
   <!-- Searching a pilot's name on the web should not lead to where they flew. -->
   {#if f.pilot_name && f.pilot_name !== 'Anonymous'}
     <meta name="robots" content="noindex" />

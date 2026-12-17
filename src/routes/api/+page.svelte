@@ -5,7 +5,7 @@
 </script>
 
 <svelte:head>
-  <title>API — Open IGC Database</title>
+  <title>API — Free Flight Database</title>
 </svelte:head>
 
 <h1 class="mb-4">API</h1>

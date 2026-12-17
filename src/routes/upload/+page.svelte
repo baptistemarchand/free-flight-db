@@ -249,7 +249,7 @@
 </script>
 
 <svelte:head>
-  <title>Upload flights - Open IGC Database</title>
+  <title>Upload flights - Free Flight Database</title>
 </svelte:head>
 
 <h1 class="mb-5">Upload flights</h1>

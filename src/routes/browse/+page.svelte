@@ -49,7 +49,7 @@
 </script>
 
 <svelte:head>
-  <title>Browse flights — Open IGC Database</title>
+  <title>Browse flights — Free Flight Database</title>
 </svelte:head>
 
 <h1 class="mb-5">Browse flights</h1>

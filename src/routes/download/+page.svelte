@@ -9,7 +9,7 @@
 </script>
 
 <svelte:head>
-  <title>Download — Open IGC Database</title>
+  <title>Download — Free Flight Database</title>
 </svelte:head>
 
 <h1 class="mb-4">Download</h1>

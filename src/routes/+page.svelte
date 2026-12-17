@@ -6,7 +6,7 @@
   const dump = $derived(data.dump);
 </script>
 
-<h1 class="mt-4">Open IGC Database</h1>
+<h1 class="mt-4">Free Flight Database</h1>
 
 <p class="max-w-prose text-2xl text-gray-600 my-16">
   A free, open, public database of paragliding flights (IGC tracklogs), built for research and anything else you want.

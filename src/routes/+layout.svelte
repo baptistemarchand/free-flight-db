@@ -21,7 +21,7 @@
 
 <header>
   <nav>
-    <a class="brand" href="/">Open IGC Database</a>
+    <a class="brand" href="/">Free Flight Database</a>
     <div class="links">
       {#each links as l (l.href)}
         <a href={l.href} class:active={page.url.pathname.startsWith(l.href)}>{l.label}</a>

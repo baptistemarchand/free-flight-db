@@ -24,7 +24,7 @@
 </script>
 
 <svelte:head>
-  <title>Stats · Open IGC Database</title>
+  <title>Stats · Free Flight Database</title>
 </svelte:head>
 
 <h1>Stats</h1>

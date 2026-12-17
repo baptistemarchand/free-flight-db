@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# DESTRUCTIVE: empties the Open IGC Database — deletes every R2 .igc object and
+# DESTRUCTIVE: empties the Free Flight Database — deletes every R2 .igc object and
 # every row in the D1 `flights` table. Defaults to LOCAL; pass --remote to wipe
 # production. Always asks for confirmation unless --yes is given.
 #

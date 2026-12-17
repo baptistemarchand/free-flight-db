@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Bulk-upload every .igc file in a directory to the Open IGC Database.
+# Bulk-upload every .igc file in a directory to the Free Flight Database.
 #
 # Each file is one `POST /flights` request (the API ingests one file per request).
 # Dedup is by content hash, so re-running is safe and cheap: already-stored files

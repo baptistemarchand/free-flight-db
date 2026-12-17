@@ -17,7 +17,7 @@
 {/snippet}
 
 <svelte:head>
-  <title>Privacy - Open IGC Database</title>
+  <title>Privacy - Free Flight Database</title>
 </svelte:head>
 
 <h1 class="mb-4">Privacy</h1>

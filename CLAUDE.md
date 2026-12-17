@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Open IGC Database — public paragliding flight (`.igc`) database. SvelteKit on
+Free Flight Database — public paragliding flight (`.igc`) database. SvelteKit on
 Cloudflare (D1 + R2). See `README.md` for the product/architecture overview; this
 file records the non-obvious things.
 

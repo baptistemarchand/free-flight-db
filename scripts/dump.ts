@@ -331,7 +331,7 @@ function readme(m: Pick<Manifest, 'flight_count' | 'uncompressed_bytes' | 'skipp
     if (!text) throw new Error(`column ${c} has no description in DESCRIPTIONS`);
     return `  ${c.padEnd(width)}${text}`;
   }).join('\n');
-  return `Open IGC Database
+  return `Free Flight Database
 https://free-flight-db.org
 
 ${m.flight_count.toLocaleString('en')} paragliding flights, as of ${date}. Public domain (CC0).
