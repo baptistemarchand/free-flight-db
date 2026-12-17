@@ -24,3 +24,20 @@ export function isXcRoute(s: unknown): s is XcRoute {
 export function formatRoute(route: string | null): string {
   return isXcRoute(route) ? XC_ROUTES[route] : '—';
 }
+
+/**
+ * Background and text classes for a route badge, by family: FAI triangles blue, flat
+ * triangles green, open distance orange. Spelled out in full so Tailwind sees them.
+ */
+const ROUTE_CLASSES: Record<XcRoute, string> = {
+  fai_triangle: 'bg-blue-100 text-blue-800',
+  closed_fai_triangle: 'bg-blue-100 text-blue-800',
+  free_triangle: 'bg-green-100 text-green-800',
+  closed_free_triangle: 'bg-green-100 text-green-800',
+  free_flight: 'bg-orange-100 text-orange-800',
+};
+
+/** Classes for a stored route code; empty when there is none. */
+export function routeClass(route: string | null): string {
+  return isXcRoute(route) ? ROUTE_CLASSES[route] : '';
+}

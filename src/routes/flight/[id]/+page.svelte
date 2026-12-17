@@ -11,7 +11,7 @@
     formatScore,
     formatDistance,
   } from '$lib/format';
-  import { formatRoute } from '$lib/xc-route';
+  import { formatRoute, routeClass } from '$lib/xc-route';
 
   let { data }: PageProps = $props();
   const f = $derived(data.flight);
@@ -225,7 +225,11 @@
         <th>XC distance</th>
         <td>
           {formatDistance(f.distance_xcontest, noScore)}
-          {#if f.route_xcontest}<span class="text-sm text-gray-500">· {formatRoute(f.route_xcontest)}</span>{/if}
+          {#if f.route_xcontest}
+            <span class="ml-1 rounded px-1.5 py-0.5 text-sm {routeClass(f.route_xcontest)}"
+              >{formatRoute(f.route_xcontest)}</span
+            >
+          {/if}
         </td>
       </tr>
       <tr><th>XContest score</th><td>{formatScore(f.score_xcontest, noScore)}</td></tr>

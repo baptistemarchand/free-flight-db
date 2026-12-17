@@ -2,6 +2,7 @@
   import { goto } from '$app/navigation';
   import { formatDistance, formatDuration, formatScore } from '$lib/format';
   import type { SortKey } from '$lib/db';
+  import { formatRoute, routeClass } from '$lib/xc-route';
   import type { PageProps } from './$types';
 
   const { data }: PageProps = $props();
@@ -109,7 +110,15 @@
             <td>{f.glider_model ? `${f.glider_brand} ${f.glider_model}` : '—'}</td>
             <td class="text-right">{formatDuration(f.duration_s)}</td>
             <td class="text-right">{f.max_altitude != null ? `${f.max_altitude} m` : '—'}</td>
-            <td class="text-right">{formatDistance(f.distance_xcontest)}</td>
+            <td class="text-right">
+              {#if f.route_xcontest}
+                <span class="rounded px-1.5 py-0.5 {routeClass(f.route_xcontest)}" title={formatRoute(f.route_xcontest)}
+                  >{formatDistance(f.distance_xcontest)}</span
+                >
+              {:else}
+                {formatDistance(f.distance_xcontest)}
+              {/if}
+            </td>
             <td class="text-right">{formatScore(f.score_xcontest)}</td>
             <td><a href={`/flight/${f.id}`}>view</a></td>
           </tr>
