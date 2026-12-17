@@ -4,8 +4,6 @@
   import { suspiciousReasons } from '$lib/suspicious';
   import {
     formatDuration,
-    formatCoord,
-    formatBytes,
     formatEpochDate,
     formatHour,
     formatScore,
@@ -234,10 +232,6 @@
       </tr>
       <tr><th>XContest score</th><td>{formatScore(f.score_xcontest, noScore)}</td></tr>
       <tr><th>FFVL score</th><td>{formatScore(f.score_ffvl, noScore)}</td></tr>
-      <tr><th>Takeoff</th><td>{formatCoord(f.takeoff_lat, f.takeoff_lon)}</td></tr>
-      <tr><th>Landing</th><td>{formatCoord(f.landing_lat, f.landing_lon)}</td></tr>
-      <tr><th>GPS fixes</th><td>{f.point_count.toLocaleString()}</td></tr>
-      <tr><th>File size</th><td>{formatBytes(f.size_bytes)}</td></tr>
       <tr><th>Uploaded</th><td>{formatEpochDate(f.uploaded_at)}</td></tr>
     </tbody>
   </table>
