@@ -1,6 +1,6 @@
 # Free Flight Database
 
-A free, open, public database of paragliding flights (IGC tracklogs), built for research.
+A free, open database of paragliding flights. Upload yours, browse everyone's.
 Anyone can upload their `.igc` files and browse everyone else's.
 
 Three pages:

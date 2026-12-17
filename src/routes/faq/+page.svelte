@@ -39,3 +39,9 @@
     >privacy@free-flight-db.org</a
   > with the links of the flights you want removed. You don't have to give a reason.
 </p>
+
+<h2 class="mt-8 mb-4 text-xl font-semibold">What's your privacy policy?</h2>
+
+<p class="my-4 leading-relaxed">
+  It's on the <a class="text-blue-600 hover:underline" href="/privacy">privacy page</a>.
+</p>

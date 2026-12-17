@@ -36,8 +36,6 @@
   {@render children()}
 </main>
 
-<footer><a href="/privacy">Privacy</a></footer>
-
 <style>
   :global(html) {
     scrollbar-gutter: stable;
@@ -95,12 +93,5 @@
     max-width: 900px;
     margin: 0 auto;
     padding: 1.5rem 1rem 3rem;
-  }
-  footer {
-    max-width: 900px;
-    margin: 0 auto;
-    padding: 1rem;
-    color: #888;
-    font-size: 0.85rem;
   }
 </style>
