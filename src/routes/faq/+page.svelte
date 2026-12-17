@@ -35,7 +35,7 @@
 <h2 class="mt-8 mb-4 text-xl font-semibold">How do I remove a flight?</h2>
 
 <p class="my-4 leading-relaxed">
-  Email <a class="text-blue-600 hover:underline" href="mailto:baptiste@mrchnd.fr?subject=Flight%20removal"
-    >baptiste@mrchnd.fr</a
+  Email <a class="text-blue-600 hover:underline" href="mailto:privacy@free-flight-db.org?subject=Flight%20removal"
+    >privacy@free-flight-db.org</a
   > with the links of the flights you want removed. You don't have to give a reason.
 </p>

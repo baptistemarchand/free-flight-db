@@ -6,7 +6,7 @@ Internal record behind the public [privacy page](../src/routes/privacy/+page.sve
 
 |            |                                                                                                |
 | ---------- | ---------------------------------------------------------------------------------------------- |
-| Controller | Baptiste Marchand, baptiste@mrchnd.fr                                                          |
+| Controller | Baptiste Marchand, privacy@free-flight-db.org                                                  |
 | Purposes   | Publish an open dataset of paragliding flights; run the site securely                          |
 | People     | Pilots, sometimes passengers; visitors                                                         |
 | Data       | GPS track with times, glider and instrument model, pilot name on request; visitors' IP address |
@@ -33,7 +33,7 @@ Internal record behind the public [privacy page](../src/routes/privacy/+page.sve
 
 ## Removal requests
 
-Pilots email baptiste@mrchnd.fr with the links of their flights. Answer within one month. A flight can be in four places: its D1 row, its file in R2, the zips online, `.dump/`.
+Pilots email privacy@free-flight-db.org with the links of their flights. Answer within one month. A flight can be in four places: its D1 row, its file in R2, the zips online, `.dump/`.
 
 ## Data breach
 

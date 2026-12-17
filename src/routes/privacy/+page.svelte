@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
 
-  const CONTACT = 'baptiste@mrchnd.fr';
+  const CONTACT = 'privacy@free-flight-db.org';
 </script>
 
 {#snippet title(text: string, id?: string)}
