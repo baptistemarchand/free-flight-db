@@ -18,7 +18,10 @@ import type { XcRoute } from '../../src/lib/xc-route.ts';
 export interface XcScores {
   score_xcontest: number;
   score_ffvl: number;
-  /** Km of the route that gives score_xcontest, before any closing penalty: the perimeter for a triangle. */
+  /**
+   * Km of the route that gives score_xcontest, as XContest shows it: for a triangle, the
+   * perimeter minus the closing gap, so that points = km × the route's multiplier.
+   */
   distance_xcontest: number;
   /** That route's type; null when no flight was detected, or for a name ROUTE_CODES lacks. */
   route_xcontest: XcRoute | null;
@@ -62,7 +65,7 @@ type Flight = Parameters<typeof solver>[0];
 
 interface Solved {
   score: number;
-  /** Km of the winning route, without the closing penalty. */
+  /** Km of the winning route, closing gap already taken off. */
   distance: number;
   /** Name of the winning rule, e.g. 'FAI Triangle'. */
   rule: string | null;
@@ -79,12 +82,14 @@ function solve(flight: IGCParser.IGCFile, rules: Rules, budget: XcBudget): Solve
     score?: number;
     optimal?: boolean;
     processed?: number;
-    scoreInfo?: { distance?: number };
+    scoreInfo?: { distance?: number; penalty?: number };
     opt?: { scoring?: { name?: string } };
   };
   const done = (v: Step): Solved => ({
     score: v.score ?? 0,
-    distance: v.scoreInfo?.distance ?? 0,
+    // XContest takes the closing gap off the distance, not only off the points; open
+    // distances have no penalty.
+    distance: (v.scoreInfo?.distance ?? 0) - (v.scoreInfo?.penalty ?? 0),
     rule: v.opt?.scoring?.name ?? null,
     optimal: v.optimal === true,
     loops: v.processed ?? 0,

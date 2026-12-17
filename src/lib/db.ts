@@ -11,7 +11,7 @@ export interface Flight extends FlightMetadata {
   /** XC scores in points, NULL until the flight is processed (or when it is suspicious). */
   score_xcontest: number | null;
   score_ffvl: number | null;
-  /** Km of the route behind score_xcontest (the perimeter for a triangle), same NULLs as the scores. */
+  /** Km of the route behind score_xcontest (a triangle's perimeter minus its closing gap, as XContest shows it), same NULLs as the scores. */
   distance_xcontest: number | null;
   /** That route's type, an `XcRoute` code (src/lib/xc-route.ts). NULL like the scores, and
    *  when no flight was detected in the track (distance 0). */

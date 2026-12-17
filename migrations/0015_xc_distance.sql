@@ -1,6 +1,7 @@
 -- Distance (km) and type of the route that gives the XContest score, from the same
 -- igc-xc-score solve as score_xcontest (migration 0008): points = km × the route's
--- multiplier, minus a closing penalty. For a triangle the distance is its perimeter.
+-- multiplier, minus a closing penalty. For a triangle the distance was its perimeter;
+-- 0017 takes the closing gap off, as XContest does.
 -- Same lifecycle as the scores: NULL until workers/processor has handled the flight,
 -- and for suspicious flights. Existing rows are filled by scripts/backfill-xc-score.ts.
 --

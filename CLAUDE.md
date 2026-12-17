@@ -257,8 +257,9 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
     detected flight stores 0.
   - **`distance_xcontest` / `route_xcontest` (migration 0015) come from the same
     XContest solve**, at no extra CPU: the km and type of the route behind
-    `score_xcontest` (points = km × multiplier, minus a closing penalty; a triangle's km
-    is its perimeter). It is not the longest open distance: a triangle can win the score
+    `score_xcontest`, as XContest shows them: points = km × multiplier, and a triangle's
+    km is its perimeter minus the closing gap (migration 0017; before it, the perimeter
+    alone, up to 40 km off on a badly closed triangle). It is not the longest open distance: a triangle can win the score
     over a longer free flight. Same lifecycle and NULLs as the scores, and written
     together with them. The route is stored as our own codes (`src/lib/xc-route.ts`),
     mapped from igc-xc-score's rule names in `ROUTE_CODES`; a name it lacks stores NULL,

@@ -146,8 +146,8 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
       >
       <tr
         ><td><code>distance_xcontest</code></td><td>number | null</td><td
-          >Distance in km of the route that gives <code>score_xcontest</code>, before any closing penalty; for a
-          triangle, its perimeter (null until scored, as above)</td
+          >Distance in km of the route that gives <code>score_xcontest</code>, as XContest shows it; for a triangle, its
+          perimeter minus the closing gap (null until scored, as above)</td
         ></tr
       >
       <tr
