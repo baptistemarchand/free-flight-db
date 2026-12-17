@@ -151,6 +151,12 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
         ></tr
       >
       <tr
+        ><td><code>speed_xcontest</code></td><td>number | null</td><td
+          >Average speed in km/h over the whole flight: <code>distance_xcontest</code> divided by
+          <code>duration_s</code>, climbs included (null until scored, as above)</td
+        ></tr
+      >
+      <tr
         ><td><code>route_xcontest</code></td><td>string | null</td><td
           >Type of that route: <code>free_flight</code>, <code>free_triangle</code>, <code>fai_triangle</code>,
           <code>closed_free_triangle</code> or <code>closed_fai_triangle</code> (null until scored, and when no flight was
@@ -228,6 +234,7 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
       "score_xcontest": 113.61,
       "score_ffvl": 97.88,
       "distance_xcontest": 113.61,
+      "speed_xcontest": 75.2,
       "route_xcontest": "free_flight",
       "url": "https://…/7k2m9xqd.igc"
     }

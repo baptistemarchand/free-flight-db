@@ -2,13 +2,7 @@
   import { onMount } from 'svelte';
   import type { PageProps } from './$types';
   import { suspiciousReasons } from '$lib/suspicious';
-  import {
-    formatDuration,
-    formatEpochDate,
-    formatHour,
-    formatScore,
-    formatDistance,
-  } from '$lib/format';
+  import { formatDuration, formatEpochDate, formatHour, formatScore, formatDistance, formatSpeed } from '$lib/format';
   import { formatRoute, routeClass } from '$lib/xc-route';
 
   let { data }: PageProps = $props();
@@ -230,6 +224,7 @@
           {/if}
         </td>
       </tr>
+      <tr><th>Average speed</th><td>{formatSpeed(f.speed_xcontest, noScore)}</td></tr>
       <tr><th>XContest score</th><td>{formatScore(f.score_xcontest, noScore)}</td></tr>
       <tr><th>FFVL score</th><td>{formatScore(f.score_ffvl, noScore)}</td></tr>
       <tr><th>Uploaded</th><td>{formatEpochDate(f.uploaded_at)}</td></tr>

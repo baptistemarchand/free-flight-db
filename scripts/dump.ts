@@ -100,6 +100,7 @@ const DESCRIPTIONS: Partial<Record<CsvColumn, string>> = {
   distance_xcontest: 'Km of the route behind score_xcontest (perimeter for a triangle)',
   route_xcontest:
     'Type of that route: free_flight, free_triangle, fai_triangle, closed_free_triangle, closed_fai_triangle',
+  speed_xcontest: 'Average speed in km/h: distance_xcontest over duration_s',
   track_hash: 'SHA-256 of the GPS fixes, used to refuse duplicates',
   glider_brand: 'Glider brand, cleaned up from glider_type, empty if not recognized',
   glider_model: 'Glider model, cleaned up from glider_type, empty if not recognized',

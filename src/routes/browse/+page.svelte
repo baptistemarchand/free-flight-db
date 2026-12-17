@@ -1,6 +1,6 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { formatDistance, formatDuration, formatScore } from '$lib/format';
+  import { formatDistance, formatDuration, formatScore, formatSpeed } from '$lib/format';
   import type { SortKey } from '$lib/db';
   import { formatRoute, routeClass } from '$lib/xc-route';
   import type { PageProps } from './$types';
@@ -98,6 +98,7 @@
           <th class="text-right!"><a href={sortLink('duration')}>Duration{sortArrow('duration')}</a></th>
           <th class="text-right!"><a href={sortLink('altitude')}>Max alt{sortArrow('altitude')}</a></th>
           <th class="text-right!"><a href={sortLink('distance')}>Distance{sortArrow('distance')}</a></th>
+          <th class="text-right!"><a href={sortLink('speed')}>Avg speed{sortArrow('speed')}</a></th>
           <th class="text-right!"><a href={sortLink('xcontest')}>Score{sortArrow('xcontest')}</a></th>
           <th></th>
         </tr>
@@ -119,6 +120,7 @@
                 {formatDistance(f.distance_xcontest)}
               {/if}
             </td>
+            <td class="text-right">{formatSpeed(f.speed_xcontest)}</td>
             <td class="text-right">{formatScore(f.score_xcontest)}</td>
             <td><a href={`/flight/${f.id}`}>view</a></td>
           </tr>

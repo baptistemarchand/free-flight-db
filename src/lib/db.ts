@@ -16,6 +16,8 @@ export interface Flight extends FlightMetadata {
   /** That route's type, an `XcRoute` code (src/lib/xc-route.ts). NULL like the scores, and
    *  when no flight was detected in the track (distance 0). */
   route_xcontest: string | null;
+  /** Km/h: distance_xcontest over duration_s (migration 0016), same NULLs as the scores. */
+  speed_xcontest: number | null;
   /** Epoch seconds when workers/processor handled the flight, NULL until then. */
   processed_at: number | null;
   /** `glider_aliases` row of the normalized glider_type (migration 0010), NULL until
@@ -33,6 +35,7 @@ type ProcessedColumns =
   | 'score_ffvl'
   | 'distance_xcontest'
   | 'route_xcontest'
+  | 'speed_xcontest'
   | 'processed_at'
   | 'glider_alias_id';
 
@@ -292,6 +295,8 @@ export const FLIGHT_COLUMNS = [
   // Added by migration 0015.
   'distance_xcontest',
   'route_xcontest',
+  // Added by migration 0016.
+  'speed_xcontest',
 ] as const satisfies readonly (keyof Flight)[];
 
 export type FlightColumn = (typeof FLIGHT_COLUMNS)[number];
@@ -363,6 +368,7 @@ const SORT_COLUMNS = {
   xcontest: 'score_xcontest',
   ffvl: 'score_ffvl',
   distance: 'distance_xcontest',
+  speed: 'speed_xcontest',
 } as const;
 export type SortKey = keyof typeof SORT_COLUMNS;
 

@@ -115,7 +115,9 @@ async function processFlight(env: Env, id: string): Promise<void> {
     env.DB.prepare(
       `UPDATE flights SET suspicious = ?1, score_xcontest = ?2, score_ffvl = ?3, processed_at = ?4,
          glider_alias_id = (SELECT id FROM glider_aliases WHERE brand_key = ?5 AND model_key = ?6),
-         distance_xcontest = ?8, route_xcontest = ?9
+         distance_xcontest = ?8, route_xcontest = ?9,
+         speed_xcontest = CASE WHEN ?8 IS NULL OR duration_s <= 0 THEN NULL
+                               ELSE ROUND(?8 / (duration_s / 3600.0), 2) END
        WHERE id = ?7`,
     ).bind(
       outcome.suspicious,

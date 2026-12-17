@@ -202,7 +202,8 @@ async function clearFlaggedScores(creds: Creds, dryRun: boolean): Promise<void> 
   const meta = await d1Exec(
     creds,
     D1_DATABASE_ID,
-    `UPDATE flights SET score_xcontest = NULL, score_ffvl = NULL, distance_xcontest = NULL, route_xcontest = NULL
+    `UPDATE flights SET score_xcontest = NULL, score_ffvl = NULL, distance_xcontest = NULL, route_xcontest = NULL,
+            speed_xcontest = NULL
      WHERE ${FLAGGED_SCORED}`,
   );
   console.log(`Cleared the scores of ${meta.changes ?? 0} flagged flight(s).`);
@@ -221,7 +222,9 @@ function chunkSql(rows: Scored[]): string {
     .join(',');
   return (
     `WITH v(id, x, f, d, r) AS (VALUES ${tuples})\n` +
-    'UPDATE flights SET score_xcontest = v.x, score_ffvl = v.f, distance_xcontest = v.d, route_xcontest = v.r\n' +
+    'UPDATE flights SET score_xcontest = v.x, score_ffvl = v.f, distance_xcontest = v.d, route_xcontest = v.r,\n' +
+    '  speed_xcontest = CASE WHEN v.d IS NULL OR flights.duration_s <= 0 THEN NULL\n' +
+    '                        ELSE ROUND(v.d / (flights.duration_s / 3600.0), 2) END\n' +
     'FROM v WHERE flights.id = v.id'
   );
 }

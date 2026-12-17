@@ -33,6 +33,14 @@ export function formatDistance(km: number | null, unscored = '—'): string {
   return km == null ? unscored : `${km.toFixed(1)} km`;
 }
 
+/**
+ * Average speed over the whole flight, e.g. "27.4 km/h": the route distance over the full flight
+ * time (climbs included), not the speed along the route. `unscored` while it's NULL.
+ */
+export function formatSpeed(kmh: number | null, unscored = '—'): string {
+  return kmh == null ? unscored : `${kmh.toFixed(1)} km/h`;
+}
+
 /** Format an XC score in points, e.g. "113.61 pts"; `unscored` when the backfill hasn't run on it yet. */
 export function formatScore(score: number | null, unscored = '—'): string {
   return score == null ? unscored : `${score.toFixed(2)} pts`;

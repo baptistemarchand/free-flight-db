@@ -263,6 +263,12 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
     together with them. The route is stored as our own codes (`src/lib/xc-route.ts`),
     mapped from igc-xc-score's rule names in `ROUTE_CODES`; a name it lacks stores NULL,
     so check that map when upgrading the package.
+  - **`speed_xcontest` (migration 0016) is stored only so `/browse` can sort by it** with an
+    index: km/h = `distance_xcontest / (duration_s / 3600)`, climbs included, so it is the
+    average over the whole flight and not the speed along the route. It is computed _in SQL_
+    by the processor's UPDATE and by the backfill's, from the stored distance, never passed
+    in: change the formula in both. Same NULLs as the distance. 0016 filled existing rows
+    from D1 alone, no file read.
   - The target set is `WHERE suspicious IS NULL AND distance_xcontest IS NULL` with keyset
     paging on `id`: a range seek on `idx_flights_distance_xcontest_id`, so a periodic run
     reads only unscored rows (the distance, not the score, because rows scored before
