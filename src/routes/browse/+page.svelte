@@ -1,6 +1,6 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { formatDuration, formatScore } from '$lib/format';
+  import { formatDistance, formatDuration, formatScore } from '$lib/format';
   import type { SortKey } from '$lib/db';
   import type { PageProps } from './$types';
 
@@ -96,6 +96,7 @@
           <th>Glider</th>
           <th class="text-right!"><a href={sortLink('duration')}>Duration{sortArrow('duration')}</a></th>
           <th class="text-right!"><a href={sortLink('altitude')}>Max alt{sortArrow('altitude')}</a></th>
+          <th class="text-right!"><a href={sortLink('distance')}>Distance{sortArrow('distance')}</a></th>
           <th class="text-right!"><a href={sortLink('xcontest')}>Score{sortArrow('xcontest')}</a></th>
           <th></th>
         </tr>
@@ -108,6 +109,7 @@
             <td>{f.glider_model ? `${f.glider_brand} ${f.glider_model}` : '—'}</td>
             <td class="text-right">{formatDuration(f.duration_s)}</td>
             <td class="text-right">{f.max_altitude != null ? `${f.max_altitude} m` : '—'}</td>
+            <td class="text-right">{formatDistance(f.distance_xcontest)}</td>
             <td class="text-right">{formatScore(f.score_xcontest)}</td>
             <td><a href={`/flight/${f.id}`}>view</a></td>
           </tr>

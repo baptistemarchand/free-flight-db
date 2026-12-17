@@ -12,11 +12,29 @@
  */
 import IGCParser from 'igc-parser';
 import { scoringRules, solver } from 'igc-xc-score';
+import type { XcRoute } from '../../src/lib/xc-route.ts';
 
+/** The processed XC columns of a flight. */
 export interface XcScores {
   score_xcontest: number;
   score_ffvl: number;
+  /** Km of the route that gives score_xcontest, before any closing penalty: the perimeter for a triangle. */
+  distance_xcontest: number;
+  /** That route's type; null when no flight was detected, or for a name ROUTE_CODES lacks. */
+  route_xcontest: XcRoute | null;
 }
+
+/**
+ * igc-xc-score's XContest rule names → our stored codes. Matched on the name because
+ * the rule's `code` ('tri') doesn't tell an open triangle from a closed one.
+ */
+const ROUTE_CODES: Record<string, XcRoute> = {
+  'Free Flight': 'free_flight',
+  'Free Triangle': 'free_triangle',
+  'FAI Triangle': 'fai_triangle',
+  'Closed Free Triangle': 'closed_free_triangle',
+  'Closed FAI Triangle': 'closed_fai_triangle',
+};
 
 export interface XcScoreResult {
   scores: XcScores;
@@ -44,6 +62,10 @@ type Flight = Parameters<typeof solver>[0];
 
 interface Solved {
   score: number;
+  /** Km of the winning route, without the closing penalty. */
+  distance: number;
+  /** Name of the winning rule, e.g. 'FAI Triangle'. */
+  rule: string | null;
   optimal: boolean;
   loops: number;
 }
@@ -53,8 +75,20 @@ function solve(flight: IGCParser.IGCFile, rules: Rules, budget: XcBudget): Solve
   // igc-xc-score is typed against igc-parser 1.x; the fix shape it reads (latitude,
   // longitude, timestamp, valid, altitudes) is unchanged in 2.x.
   const asFlight = flight as unknown as Flight;
-  type Step = { score?: number; optimal?: boolean; processed?: number };
-  const done = (v: Step): Solved => ({ score: v.score ?? 0, optimal: v.optimal === true, loops: v.processed ?? 0 });
+  type Step = {
+    score?: number;
+    optimal?: boolean;
+    processed?: number;
+    scoreInfo?: { distance?: number };
+    opt?: { scoring?: { name?: string } };
+  };
+  const done = (v: Step): Solved => ({
+    score: v.score ?? 0,
+    distance: v.scoreInfo?.distance ?? 0,
+    rule: v.opt?.scoring?.name ?? null,
+    optimal: v.optimal === true,
+    loops: v.processed ?? 0,
+  });
 
   if ('loops' in budget) {
     // `processed` is cumulative and `maxcycle` unset, so the first next() runs until
@@ -97,21 +131,28 @@ export function scoreFlight(flight: IGCParser.IGCFile, budget: XcBudget): XcScor
   const start = Date.now();
   let truncated = false;
   let loops = 0;
-  const run = (rules: Rules): number => {
+  const NO_FLIGHT: Solved = { score: 0, distance: 0, rule: null, optimal: true, loops: 0 };
+  const run = (rules: Rules): Solved => {
     let res: Solved;
     try {
       res = solve(flight, rules, budget);
     } catch (e) {
       // No launch/landing pair leaves the solver with no root solution to start from.
-      if ((flight as { ll?: unknown[] }).ll?.length === 0) return 0;
+      if ((flight as { ll?: unknown[] }).ll?.length === 0) return NO_FLIGHT;
       throw e;
     }
     if (!res.optimal) truncated = true;
     loops += res.loops;
-    return round2(Math.max(0, res.score));
+    return res;
   };
 
-  const score_xcontest = run(scoringRules.XContest);
-  const score_ffvl = run(scoringRules.FFVL);
-  return { scores: { score_xcontest, score_ffvl }, truncated, elapsedMs: Date.now() - start, loops };
+  const xc = run(scoringRules.XContest);
+  const ffvl = run(scoringRules.FFVL);
+  const scores: XcScores = {
+    score_xcontest: round2(Math.max(0, xc.score)),
+    score_ffvl: round2(Math.max(0, ffvl.score)),
+    distance_xcontest: round2(Math.max(0, xc.distance)),
+    route_xcontest: xc.rule != null && Object.hasOwn(ROUTE_CODES, xc.rule) ? ROUTE_CODES[xc.rule] : null,
+  };
+  return { scores, truncated, elapsedMs: Date.now() - start, loops };
 }

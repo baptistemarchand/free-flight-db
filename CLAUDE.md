@@ -183,7 +183,8 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   (migration 0005) holds one row: flight count, the ids of the longest/highest flights,
   per-year counts as JSON, (0011) the 15 gliders with the best median XContest score
   among those with at least 50 scored flights, and (0012) each year's best score with its
-  flight id (SQLite's bare-column `MAX` returns the row that holds it). SQLite has no `MEDIAN`: it's `ROW_NUMBER()` over each glider's
+  flight id (SQLite's bare-column `MAX` returns the row that holds it), and (0015) the id
+  of the longest XContest distance. SQLite has no `MEDIAN`: it's `ROW_NUMBER()` over each glider's
   scores, averaging the middle one or two. It is refreshed **by hand** with `scripts/compute-stats.sql`
   (`npm run stats:remote`), and counts processed, non-suspicious flights only — the
   per-year `GROUP BY` is a full date-index scan (~187k
@@ -229,7 +230,7 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   - Fixed limits alone missed real glitches by a hair (8,915 m, 14 h 45 m), which is
     why the track rules exist. A new rule should be checked against the whole corpus
     before shipping, not just the examples that motivated it.
-- **XC scores (`score_xcontest`, `score_ffvl`) come from workers/processor** for new
+- **XC scores (`score_xcontest`, `score_ffvl`, and the route distance) come from workers/processor** for new
   uploads, and from the offline backfill (`scripts/backfill-xc-score.ts`,
   `npm run backfill:xcscore`) for corpus-wide rescoring. `igc-xc-score` is a
   branch-and-bound solver: ~0.6 s per flight on average over a corpus sample, 20 s for
@@ -254,9 +255,18 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   - Options are `trim: true` (auto launch/landing, ignores ground time); when the budget
     runs out the best score found is stored, with no "optimal" flag. A track with no
     detected flight stores 0.
-  - The target set is `WHERE suspicious IS NULL AND score_xcontest IS NULL` with keyset
-    paging on `id`: a range seek on `idx_flights_score_xcontest_id`, so a periodic run
-    reads only unscored rows. **Suspicious flights are never scored** (a glitchy track
+  - **`distance_xcontest` / `route_xcontest` (migration 0015) come from the same
+    XContest solve**, at no extra CPU: the km and type of the route behind
+    `score_xcontest` (points = km × multiplier, minus a closing penalty; a triangle's km
+    is its perimeter). It is not the longest open distance: a triangle can win the score
+    over a longer free flight. Same lifecycle and NULLs as the scores, and written
+    together with them. The route is stored as our own codes (`src/lib/xc-route.ts`),
+    mapped from igc-xc-score's rule names in `ROUTE_CODES`; a name it lacks stores NULL,
+    so check that map when upgrading the package.
+  - The target set is `WHERE suspicious IS NULL AND distance_xcontest IS NULL` with keyset
+    paging on `id`: a range seek on `idx_flights_distance_xcontest_id`, so a periodic run
+    reads only unscored rows (the distance, not the score, because rows scored before
+    0015 have a score and no distance). **Suspicious flights are never scored** (a glitchy track
     gives a meaningless score): each run starts by NULLing the scores of flagged flights
     (via the 0006 partial index), because a flag can land after the score. So after a
     new track rule, run `backfill:suspicious`, then `backfill:xcscore`, then

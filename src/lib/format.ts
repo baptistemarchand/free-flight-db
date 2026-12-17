@@ -28,6 +28,11 @@ export function formatBytes(n: number): string {
   return `${(n / 1024 ** 3).toFixed(1)} GB`;
 }
 
+/** Format an XC route distance in km, e.g. "42.7 km"; `unscored` when not computed. */
+export function formatDistance(km: number | null, unscored = '—'): string {
+  return km == null ? unscored : `${km.toFixed(1)} km`;
+}
+
 /** Format an XC score in points, e.g. "113.61 pts"; `unscored` when the backfill hasn't run on it yet. */
 export function formatScore(score: number | null, unscored = '—'): string {
   return score == null ? unscored : `${score.toFixed(2)} pts`;

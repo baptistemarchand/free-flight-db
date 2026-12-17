@@ -2,7 +2,16 @@
   import { onMount } from 'svelte';
   import type { PageProps } from './$types';
   import { suspiciousReasons } from '$lib/suspicious';
-  import { formatDuration, formatCoord, formatBytes, formatEpochDate, formatHour, formatScore } from '$lib/format';
+  import {
+    formatDuration,
+    formatCoord,
+    formatBytes,
+    formatEpochDate,
+    formatHour,
+    formatScore,
+    formatDistance,
+  } from '$lib/format';
+  import { formatRoute } from '$lib/xc-route';
 
   let { data }: PageProps = $props();
   const f = $derived(data.flight);
@@ -212,6 +221,13 @@
       </tr>
       <tr><th>Duration</th><td>{formatDuration(f.duration_s)}</td></tr>
       <tr><th>Max altitude</th><td>{f.max_altitude != null ? `${f.max_altitude} m` : '—'}</td></tr>
+      <tr>
+        <th>XC distance</th>
+        <td>
+          {formatDistance(f.distance_xcontest, noScore)}
+          {#if f.route_xcontest}<span class="text-sm text-gray-500">· {formatRoute(f.route_xcontest)}</span>{/if}
+        </td>
+      </tr>
       <tr><th>XContest score</th><td>{formatScore(f.score_xcontest, noScore)}</td></tr>
       <tr><th>FFVL score</th><td>{formatScore(f.score_ffvl, noScore)}</td></tr>
       <tr><th>Takeoff</th><td>{formatCoord(f.takeoff_lat, f.takeoff_lon)}</td></tr>

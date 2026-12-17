@@ -145,6 +145,19 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
         ></tr
       >
       <tr
+        ><td><code>distance_xcontest</code></td><td>number | null</td><td
+          >Distance in km of the route that gives <code>score_xcontest</code>, before any closing penalty; for a
+          triangle, its perimeter (null until scored, as above)</td
+        ></tr
+      >
+      <tr
+        ><td><code>route_xcontest</code></td><td>string | null</td><td
+          >Type of that route: <code>free_flight</code>, <code>free_triangle</code>, <code>fai_triangle</code>,
+          <code>closed_free_triangle</code> or <code>closed_fai_triangle</code> (null until scored, and when no flight was
+          detected in the track)</td
+        ></tr
+      >
+      <tr
         ><td><code>track_hash</code></td><td>string | null</td><td
           >SHA-256 of the first 35 characters (time, position, validity, altitudes) of every B record, joined with
           <code>\n</code>. Two files of the same flight have the same hash (null for some older flights)</td
@@ -214,6 +227,8 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
       "takeoff_tz": "Europe/Paris",
       "score_xcontest": 113.61,
       "score_ffvl": 97.88,
+      "distance_xcontest": 113.61,
+      "route_xcontest": "free_flight",
       "url": "https://…/7k2m9xqd.igc"
     }
   ],`}</code

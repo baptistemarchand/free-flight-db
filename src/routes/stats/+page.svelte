@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { formatDuration, formatEpochDate, formatScore } from '$lib/format';
+  import { formatDistance, formatDuration, formatEpochDate, formatScore } from '$lib/format';
+  import { formatRoute } from '$lib/xc-route';
   import type { PageProps } from './$types';
 
   const { data }: PageProps = $props();
@@ -52,6 +53,17 @@
       <div class="value">{stats.highest.max_altitude?.toLocaleString('en')} m</div>
       <div class="sub">
         {stats.highest.pilot_name ?? 'Unknown pilot'} · {stats.highest.flight_date}
+      </div>
+    </a>
+  {/if}
+
+  {#if stats.bestDistance}
+    <a class="card" href="/flight/{stats.bestDistance.id}">
+      <div class="label">Longest distance</div>
+      <div class="value">{formatDistance(stats.bestDistance.distance_xcontest)}</div>
+      <div class="sub">
+        {formatRoute(stats.bestDistance.route_xcontest)} · {stats.bestDistance.pilot_name ?? 'Unknown pilot'} ·
+        {stats.bestDistance.flight_date}
       </div>
     </a>
   {/if}

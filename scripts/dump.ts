@@ -97,6 +97,9 @@ const DESCRIPTIONS: Partial<Record<CsvColumn, string>> = {
   takeoff_tz: 'Time zone at takeoff, for example Europe/Paris',
   score_xcontest: 'XC score in points under XContest rules',
   score_ffvl: 'XC score in points under FFVL rules',
+  distance_xcontest: 'Km of the route behind score_xcontest (perimeter for a triangle)',
+  route_xcontest:
+    'Type of that route: free_flight, free_triangle, fai_triangle, closed_free_triangle, closed_fai_triangle',
   track_hash: 'SHA-256 of the GPS fixes, used to refuse duplicates',
   glider_brand: 'Glider brand, cleaned up from glider_type, empty if not recognized',
   glider_model: 'Glider model, cleaned up from glider_type, empty if not recognized',

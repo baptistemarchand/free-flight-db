@@ -1,7 +1,7 @@
 /**
  * Processor Worker: consumes the flight-processing queue that every upload feeds
  * (src/lib/upload.ts). For each flight it reads the stored file, computes the full
- * `suspicious` bitmask and, for clean flights, the XC scores, links the glider (migration
+ * `suspicious` bitmask and, for clean flights, the XC scores and route distance, links the glider (migration
  * 0010), then sets `processed_at`.
  * Until then the flight is hidden from /browse and left out of /stats.
  *
@@ -52,9 +52,12 @@ interface Outcome {
   suspicious: number | null;
   score_xcontest: number | null;
   score_ffvl: number | null;
+  distance_xcontest: number | null;
+  route_xcontest: string | null;
 }
 
-const UNPROCESSABLE: Outcome = { suspicious: SUSPICIOUS.UNPROCESSABLE, score_xcontest: null, score_ffvl: null };
+const NOT_SCORED = { score_xcontest: null, score_ffvl: null, distance_xcontest: null, route_xcontest: null };
+const UNPROCESSABLE: Outcome = { suspicious: SUSPICIOUS.UNPROCESSABLE, ...NOT_SCORED };
 
 /**
  * Glitch checks, then scores for clean flights only: a glitchy track gives a
@@ -65,7 +68,7 @@ function analyze(id: string, text: string, row: { duration_s: number; max_altitu
   try {
     const parsed = IGCParser.parse(text, { lenient: true });
     const suspicious = suspiciousFlags({ ...row, suspicious: trackFlags(trackFixes(parsed)) });
-    if (suspicious != null) return { suspicious, score_xcontest: null, score_ffvl: null };
+    if (suspicious != null) return { suspicious, ...NOT_SCORED };
     const { scores } = scoreFlight(parsed, { loops: LOOP_BUDGET });
     return { suspicious: null, ...scores };
   } catch (e) {
@@ -111,7 +114,8 @@ async function processFlight(env: Env, id: string): Promise<void> {
       : []),
     env.DB.prepare(
       `UPDATE flights SET suspicious = ?1, score_xcontest = ?2, score_ffvl = ?3, processed_at = ?4,
-         glider_alias_id = (SELECT id FROM glider_aliases WHERE brand_key = ?5 AND model_key = ?6)
+         glider_alias_id = (SELECT id FROM glider_aliases WHERE brand_key = ?5 AND model_key = ?6),
+         distance_xcontest = ?8, route_xcontest = ?9
        WHERE id = ?7`,
     ).bind(
       outcome.suspicious,
@@ -121,6 +125,8 @@ async function processFlight(env: Env, id: string): Promise<void> {
       brand,
       model,
       id,
+      outcome.distance_xcontest,
+      outcome.route_xcontest,
     ),
   ]);
 }

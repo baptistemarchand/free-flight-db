@@ -11,6 +11,11 @@ export interface Flight extends FlightMetadata {
   /** XC scores in points, NULL until the flight is processed (or when it is suspicious). */
   score_xcontest: number | null;
   score_ffvl: number | null;
+  /** Km of the route behind score_xcontest (the perimeter for a triangle), same NULLs as the scores. */
+  distance_xcontest: number | null;
+  /** That route's type, an `XcRoute` code (src/lib/xc-route.ts). NULL like the scores, and
+   *  when no flight was detected in the track (distance 0). */
+  route_xcontest: string | null;
   /** Epoch seconds when workers/processor handled the flight, NULL until then. */
   processed_at: number | null;
   /** `glider_aliases` row of the normalized glider_type (migration 0010), NULL until
@@ -22,7 +27,14 @@ export interface Flight extends FlightMetadata {
 }
 
 /** Columns only the processor writes. An upload never sets them. */
-type ProcessedColumns = 'suspicious' | 'score_xcontest' | 'score_ffvl' | 'processed_at' | 'glider_alias_id';
+type ProcessedColumns =
+  | 'suspicious'
+  | 'score_xcontest'
+  | 'score_ffvl'
+  | 'distance_xcontest'
+  | 'route_xcontest'
+  | 'processed_at'
+  | 'glider_alias_id';
 
 /**
  * The curated glider a flight resolves to, both NULL when its alias isn't mapped (yet):
@@ -146,6 +158,8 @@ export interface Stats {
   highest: Flight | null;
   bestXcontest: Flight | null;
   bestFfvl: Flight | null;
+  /** Longest XContest route distance. */
+  bestDistance: Flight | null;
   /** Ascending by year; `year` is the 4-digit prefix of `flight_date`. */
   perYear: { year: string; count: number }[];
   /** The 15 gliders with the best median score among those with ≥ 50 scored flights,
@@ -167,7 +181,7 @@ export interface GliderScore {
 
 /**
  * Site statistics from the single precomputed `stats` row (migration 0005), refreshed by
- * hand with scripts/compute-stats.sql. Cost is one row plus four primary-key lookups.
+ * hand with scripts/compute-stats.sql. Cost is one row plus five primary-key lookups.
  *
  * Throws when the row is missing rather than computing on the fly: the per-year counts
  * need a full index scan, which is exactly what the snapshot exists to avoid.
@@ -175,8 +189,8 @@ export interface GliderScore {
 export async function getStats(db: D1Database): Promise<Stats> {
   const row = await db
     .prepare(
-      `SELECT computed_at, flight_count, longest_id, highest_id, best_xcontest_id, best_ffvl_id, per_year,
-         per_glider, best_per_year
+      `SELECT computed_at, flight_count, longest_id, highest_id, best_xcontest_id, best_ffvl_id, best_distance_id,
+         per_year, per_glider, best_per_year
        FROM stats WHERE id = 1`,
     )
     .first<{
@@ -186,6 +200,7 @@ export async function getStats(db: D1Database): Promise<Stats> {
       highest_id: string | null;
       best_xcontest_id: string | null;
       best_ffvl_id: string | null;
+      best_distance_id: string | null;
       per_year: string;
       per_glider: string;
       best_per_year: string;
@@ -194,11 +209,12 @@ export async function getStats(db: D1Database): Promise<Stats> {
     throw new Error('stats row missing — apply migration 0005, then run scripts/compute-stats.sql (see CLAUDE.md)');
 
   const byId = (id: string | null) => (id ? getFlight(db, id) : null);
-  const [longest, highest, bestXcontest, bestFfvl] = await Promise.all([
+  const [longest, highest, bestXcontest, bestFfvl, bestDistance] = await Promise.all([
     byId(row.longest_id),
     byId(row.highest_id),
     byId(row.best_xcontest_id),
     byId(row.best_ffvl_id),
+    byId(row.best_distance_id),
   ]);
 
   const perYear = (JSON.parse(row.per_year) as { year: string; count: number }[]).sort((a, b) =>
@@ -212,6 +228,7 @@ export async function getStats(db: D1Database): Promise<Stats> {
     highest,
     bestXcontest,
     bestFfvl,
+    bestDistance,
     perYear,
     perGlider: JSON.parse(row.per_glider) as GliderScore[],
     bestPerYear: (JSON.parse(row.best_per_year) as Stats['bestPerYear']).sort((a, b) => a.year.localeCompare(b.year)),
@@ -272,6 +289,9 @@ export const FLIGHT_COLUMNS = [
   'glider_alias_id',
   // Added by migration 0013.
   'track_hash',
+  // Added by migration 0015.
+  'distance_xcontest',
+  'route_xcontest',
 ] as const satisfies readonly (keyof Flight)[];
 
 export type FlightColumn = (typeof FLIGHT_COLUMNS)[number];
@@ -342,6 +362,7 @@ const SORT_COLUMNS = {
   altitude: 'max_altitude',
   xcontest: 'score_xcontest',
   ffvl: 'score_ffvl',
+  distance: 'distance_xcontest',
 } as const;
 export type SortKey = keyof typeof SORT_COLUMNS;
 

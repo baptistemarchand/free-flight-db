@@ -7,8 +7,8 @@
 -- NULL`, migration 0009) are excluded from everything. The two sets don't overlap: an
 -- unprocessed flight has no flags yet.
 --
--- Costs about one full read of idx_flights_date_id (the per-year GROUP BY); the four
--- records are index seeks on the (col, id) indexes from migrations 0004 and 0008,
+-- Costs about one full read of idx_flights_date_id (the per-year GROUP BY); the five
+-- records are index seeks on the (col, id) indexes from migrations 0004, 0008 and 0015,
 -- skipping the few excluded rows at the top (unscored flights are NULL, which sorts
 -- last in DESC). The ORDER BY directions match the index on purpose, so no sorter is
 -- needed. Per-year counts are all flights minus the excluded ones (grouped off the two
@@ -16,7 +16,7 @@
 -- per row.
 INSERT OR REPLACE INTO stats
   (id, computed_at, flight_count, longest_id, highest_id, best_xcontest_id, best_ffvl_id, per_year, per_glider,
-   best_per_year)
+   best_per_year, best_distance_id)
 SELECT
   1,
   CAST(strftime('%s', 'now') AS INTEGER),
@@ -68,4 +68,6 @@ SELECT
              FROM flights
             WHERE suspicious IS NULL AND processed_at IS NOT NULL AND score_xcontest IS NOT NULL
             GROUP BY y
-            ORDER BY y));
+            ORDER BY y)),
+  (SELECT id FROM flights WHERE suspicious IS NULL AND processed_at IS NOT NULL AND distance_xcontest IS NOT NULL
+     ORDER BY distance_xcontest DESC, id DESC LIMIT 1);

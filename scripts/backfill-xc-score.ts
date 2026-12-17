@@ -1,7 +1,7 @@
 /**
- * Fill `score_xcontest` / `score_ffvl` (migration 0008) with igc-xc-score. This is the
- * only writer of those columns: the solver is far too heavy for the Worker or the upload
- * page, so new flights stay NULL ("not scored yet") until this is run again by hand.
+ * Fill `score_xcontest` / `score_ffvl` (migration 0008) and `distance_xcontest` /
+ * `route_xcontest` (migration 0015) with igc-xc-score, for corpus-wide (re)scoring.
+ * New uploads get them from workers/processor; this is for existing rows and rule changes.
  *
  * Same shape as backfill-suspicious.ts / backfill-takeoff-time.ts, which explain the
  * choices in detail (local corpus over R2, track_hash recomputed from the same gunzip, many rows
@@ -10,9 +10,11 @@
  *  - The target set is read first, and only target files are solved. Hashing the whole
  *    corpus is minutes; solving it is hours (~0.5 s per flight on average, some take
  *    seconds), so a periodic run must not re-solve flights that already have a score.
- *    `WHERE score_xcontest IS NULL` with keyset paging on `id` is a range seek on
- *    `idx_flights_score_xcontest_id`: it reads only the unscored rows. Both columns are
- *    always written together, so one of them is enough to find the gap.
+ *    `WHERE distance_xcontest IS NULL` with keyset paging on `id` is a range seek on
+ *    `idx_flights_distance_xcontest_id`: it reads only the unscored rows. The four
+ *    columns are always written together, so one of them is enough to find the gap; the
+ *    distance is the one to use because rows scored before migration 0015 have a score
+ *    but no distance.
  *  - Suspicious flights (`suspicious IS NOT NULL`) are never scored: their glitches
  *    (teleporting fixes, clock jumps) make the score meaningless, and they are excluded
  *    from /stats anyway. Each run first clears the scores of flagged flights, since a
@@ -38,9 +40,10 @@ import { availableParallelism } from 'node:os';
 import { gunzipSync } from 'node:zlib';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { FLIGHT_ID_RE } from '../src/lib/flight-id.ts';
+import { isXcRoute, type XcRoute } from '../src/lib/xc-route.ts';
 import { D1_DATABASE_ID, R2_BUCKET, loadEnvFile, d1Query, d1Exec, r2Get, runPool, type Creds } from './lib/cf-api.ts';
 import { findIgcFiles, trackHash } from './lib/local-igc.ts';
-import { scoreIgc } from './lib/xcscore.ts';
+import { scoreIgc, type XcScoreResult } from './lib/xcscore.ts';
 
 const D1_PAGE_SIZE = 10_000;
 /** ~100 bytes of SQL per row, so 500 rows stay far under D1's 100 KB statement limit. */
@@ -53,9 +56,17 @@ interface Scored {
   id: string;
   x: number;
   f: number;
+  /** Km of the XContest route. */
+  d: number;
+  r: XcRoute | null;
   ms: number;
   truncated: boolean;
   source: string;
+}
+
+function toScored(id: string, res: XcScoreResult, source: string): Scored {
+  const { score_xcontest: x, score_ffvl: f, distance_xcontest: d, route_xcontest: r } = res.scores;
+  return { id, x, f, d, r, ms: res.elapsedMs, truncated: res.truncated, source };
 }
 
 // --- Worker: hash a shard of the local corpus, solve the target files ---------------
@@ -92,10 +103,8 @@ function runWorker(): void {
       if (id !== undefined) {
         targets.delete(track);
         const res = scoreIgc(text, { ms: budgetMs });
-        if (res) {
-          const { score_xcontest: x, score_ffvl: f } = res.scores;
-          report.rows.push({ id, x, f, ms: res.elapsedMs, truncated: res.truncated, source: path });
-        } else report.failed.push(path);
+        if (res) report.rows.push(toScored(id, res, path));
+        else report.failed.push(path);
       }
     } catch (e) {
       report.failed.push(`${path}: ${(e as Error).message}`);
@@ -158,7 +167,7 @@ function parseArgs(argv: string[]): Args {
 /** id → track_hash. */
 async function fetchTargets(creds: Creds, rescore: boolean): Promise<Map<string, string | null>> {
   const targets = new Map<string, string | null>();
-  const where = `suspicious IS NULL AND ${rescore ? '' : 'score_xcontest IS NULL AND '}id > ?`;
+  const where = `suspicious IS NULL AND ${rescore ? '' : 'distance_xcontest IS NULL AND '}id > ?`;
   for (let after = ''; ;) {
     const page = await d1Query<{ id: string; track_hash: string | null }>(
       creds,
@@ -175,7 +184,8 @@ async function fetchTargets(creds: Creds, rescore: boolean): Promise<Map<string,
 // --- Flagged flights ----------------------------------------------------------------
 /**
  * `suspicious IS NOT NULL` is the predicate of the partial index from migration 0006,
- * so this reads only the few hundred flagged rows, not the table.
+ * so this reads only the few hundred flagged rows, not the table. The four columns are
+ * written together, so a flagged row with a distance also has a score.
  */
 const FLAGGED_SCORED = 'suspicious IS NOT NULL AND score_xcontest IS NOT NULL';
 
@@ -192,22 +202,27 @@ async function clearFlaggedScores(creds: Creds, dryRun: boolean): Promise<void> 
   const meta = await d1Exec(
     creds,
     D1_DATABASE_ID,
-    `UPDATE flights SET score_xcontest = NULL, score_ffvl = NULL WHERE ${FLAGGED_SCORED}`,
+    `UPDATE flights SET score_xcontest = NULL, score_ffvl = NULL, distance_xcontest = NULL, route_xcontest = NULL
+     WHERE ${FLAGGED_SCORED}`,
   );
   console.log(`Cleared the scores of ${meta.changes ?? 0} flagged flight(s).`);
 }
 
 // --- Writes -------------------------------------------------------------------------
-/** No league scores in the thousands; anything outside this is a bug, not a flight. */
+/** No league scores or route km in the thousands; anything outside this is a bug, not a flight. */
 const validScore = (n: number) => Number.isFinite(n) && n >= 0 && n < 100_000;
 
 function chunkSql(rows: Scored[]): string {
   // Every inlined value is validated before it gets here (see `Writer.add`): the id
-  // against FLIGHT_ID_RE, the scores as finite numbers printed by toFixed.
-  const tuples = rows.map((r) => `('${r.id}',${r.x.toFixed(2)},${r.f.toFixed(2)})`).join(',');
+  // against FLIGHT_ID_RE, the numbers as finite values printed by toFixed, the route
+  // against the XC_ROUTES codes.
+  const tuples = rows
+    .map((r) => `('${r.id}',${r.x.toFixed(2)},${r.f.toFixed(2)},${r.d.toFixed(2)},${r.r ? `'${r.r}'` : 'NULL'})`)
+    .join(',');
   return (
-    `WITH v(id, x, f) AS (VALUES ${tuples})\n` +
-    'UPDATE flights SET score_xcontest = v.x, score_ffvl = v.f FROM v WHERE flights.id = v.id'
+    `WITH v(id, x, f, d, r) AS (VALUES ${tuples})\n` +
+    'UPDATE flights SET score_xcontest = v.x, score_ffvl = v.f, distance_xcontest = v.d, route_xcontest = v.r\n' +
+    'FROM v WHERE flights.id = v.id'
   );
 }
 
@@ -226,8 +241,14 @@ class Writer {
   ) {}
 
   add(r: Scored): void {
-    if (!FLIGHT_ID_RE.test(r.id) || !validScore(r.x) || !validScore(r.f)) {
-      console.error(`  ✗ ${r.id}: invalid score ${r.x} / ${r.f}, skipped`);
+    if (
+      !FLIGHT_ID_RE.test(r.id) ||
+      !validScore(r.x) ||
+      !validScore(r.f) ||
+      !validScore(r.d) ||
+      (r.r !== null && !isXcRoute(r.r))
+    ) {
+      console.error(`  ✗ ${r.id}: invalid score ${r.x} / ${r.f} / ${r.d} km / ${r.r}, skipped`);
       this.rejected++;
       return;
     }
@@ -365,8 +386,7 @@ async function main() {
         const obj = await r2Get(creds, R2_BUCKET, `${id}.igc`);
         const res = obj && scoreIgc(new TextDecoder().decode(obj.body), { ms: args.budgetMs });
         if (res) {
-          const { score_xcontest: x, score_ffvl: f } = res.scores;
-          onRow({ id, x, f, ms: res.elapsedMs, truncated: res.truncated, source: `r2:${id}` });
+          onRow(toScored(id, res, `r2:${id}`));
           return;
         }
         console.error(`  ✗ ${id}: ${obj ? 'unparseable' : 'missing from R2'}`);
