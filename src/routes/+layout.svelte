@@ -2,6 +2,7 @@
   import '../app.css';
   import { page } from '$app/state';
   import favicon from '$lib/assets/favicon.svg';
+  import logo from '$lib/assets/logo.svg';
 
   const { children } = $props();
 
@@ -22,7 +23,7 @@
 
 <header>
   <nav>
-    <a class="brand" href="/">Free Flight Database</a>
+    <a class="brand" href="/"><img src={logo} alt="" width="28" height="28" />Free Flight Database</a>
     <div class="links">
       {#each links as l (l.href)}
         <a href={l.href} class:active={page.url.pathname.startsWith(l.href)}>{l.label}</a>
@@ -71,6 +72,9 @@
     justify-content: space-between;
   }
   .brand {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
     font-weight: 700;
     text-decoration: none;
     color: #1a1a1a;
