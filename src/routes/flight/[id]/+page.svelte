@@ -4,6 +4,7 @@
   import { suspiciousReasons } from '$lib/suspicious';
   import { formatDuration, formatEpochDate, formatHour, formatScore, formatDistance, formatSpeed } from '$lib/format';
   import { formatRoute, routeClass } from '$lib/xc-route';
+  import { groundProfile, TERRAIN_ATTRIBUTION_URL } from '$lib/terrain';
 
   let { data }: PageProps = $props();
   const f = $derived(data.flight);
@@ -14,7 +15,10 @@
   let mapEl: HTMLDivElement | undefined = $state();
   // Optimistically show the map box; hidden if the track can't be fetched/parsed.
   let showMap = $state(true);
-  let altitude: [number, number][] = $state([]);
+  /** Chart points: [seconds, altitude, lat, lon], downsampled. */
+  let samples: [number, number, number, number][] = $state([]);
+  /** Ground elevation under each sample, once its tiles have loaded. */
+  let ground: number[] | null = $state(null);
 
   /**
    * Parse valid fixes straight from IGC B-records, client-side. Only lat/lon, time and
@@ -23,9 +27,9 @@
    * DDDMMmmm minutes-in-thousandths, N/S/E/W sign, and the 'A' (valid) fix-validity flag.
    * Altitude is GPS altitude, falling back to pressure altitude when the logger left GPS at 0.
    */
-  function parseTrack(text: string): { coords: [number, number][]; alt: [number, number][] } {
+  function parseTrack(text: string): { coords: [number, number][]; alt: [number, number, number, number][] } {
     const coords: [number, number][] = [];
-    const alt: [number, number][] = [];
+    const alt: [number, number, number, number][] = [];
     let day = 0;
     let prev = -1;
     for (const line of text.split('\n')) {
@@ -41,7 +45,7 @@
       prev = tod;
       const gps = +line.slice(30, 35);
       const a = gps !== 0 ? gps : +line.slice(25, 30);
-      if (Number.isFinite(tod) && Number.isFinite(a)) alt.push([tod + day * 86400, a]);
+      if (Number.isFinite(tod) && Number.isFinite(a)) alt.push([tod + day * 86400, a, lat, lon]);
     }
     return { coords, alt };
   }
@@ -59,14 +63,13 @@
 
   // Altitude profile in chart pixel space, plus the axis ticks.
   const chart = $derived.by(() => {
-    if (altitude.length < 2) return null;
-    const stride = Math.ceil(altitude.length / MAX_CHART_POINTS);
-    const pts = altitude.filter((_, i) => i % stride === 0 || i === altitude.length - 1);
+    const pts = samples;
+    if (pts.length < 2) return null;
     const t0 = pts[0][0];
     const tSpan = Math.max(pts[pts.length - 1][0] - t0, 1);
     let lo = Infinity;
     let hi = -Infinity;
-    for (const [, a] of pts) {
+    for (const a of [...pts.map((p) => p[1]), ...(ground ?? [])]) {
       if (a < lo) lo = a;
       if (a > hi) hi = a;
     }
@@ -105,7 +108,16 @@
     for (let abs = Math.ceil((base + t0 + offset) / tStep) * tStep - offset; abs <= base + t0 + tSpan; abs += tStep) {
       xTicks.push({ x: x(abs - base), label: fmt.format(new Date(abs * 1000)) });
     }
-    return { path: pts.map(([t, a]) => `${x(t).toFixed(1)},${y(a).toFixed(1)}`).join(' '), yTicks, xTicks };
+    const path = pts.map(([t, a]) => `${x(t).toFixed(1)},${y(a).toFixed(1)}`).join(' ');
+    // Filled down to the chart floor, so the gap above it reads as height above ground.
+    const floor = y(aMin).toFixed(1);
+    const groundArea =
+      ground?.length === pts.length
+        ? `M${x(t0).toFixed(1)},${floor} ` +
+          pts.map(([t], i) => `L${x(t).toFixed(1)},${y(ground![i]).toFixed(1)}`).join(' ') +
+          ` L${x(pts[pts.length - 1][0]).toFixed(1)},${floor} Z`
+        : null;
+    return { path, groundArea, yTicks, xTicks };
   });
 
   onMount(() => {
@@ -120,7 +132,11 @@
         if (res.ok) {
           const parsed = parseTrack(await res.text());
           track = parsed.coords;
-          altitude = parsed.alt;
+          const alt = parsed.alt;
+          const stride = Math.ceil(alt.length / MAX_CHART_POINTS);
+          samples = alt.filter((_, i) => i % stride === 0 || i === alt.length - 1);
+          // Not awaited: the flight's own curve and the map don't wait for the terrain.
+          groundProfile(samples.map((p) => [p[2], p[3]])).then((g) => (ground = g));
         }
       } catch {
         /* leave track empty — map is just omitted */
@@ -235,7 +251,15 @@
 {#if chart}
   <figure class="mt-4 rounded-lg border border-gray-200 p-3">
     <figcaption class="mb-1 text-sm font-medium text-gray-500">Altitude (m)</figcaption>
-    <svg viewBox="0 0 {CHART.w} {CHART.h}" class="w-full" role="img" aria-label="Altitude profile of the flight">
+    <svg
+      viewBox="0 0 {CHART.w} {CHART.h}"
+      class="w-full"
+      role="img"
+      aria-label="Altitude profile of the flight{chart.groundArea ? ', over the ground elevation' : ''}"
+    >
+      {#if chart.groundArea}
+        <path d={chart.groundArea} fill="#d1d5db" />
+      {/if}
       {#each chart.yTicks as tick (tick.y)}
         <line x1={CHART.l} x2={CHART.w - CHART.r} y1={tick.y} y2={tick.y} stroke="#e5e7eb" />
         <text x={CHART.l - 6} y={tick.y} text-anchor="end" dominant-baseline="middle" font-size="11" fill="#6b7280"
@@ -247,6 +271,11 @@
       {/each}
       <polyline points={chart.path} fill="none" stroke="#2563eb" stroke-width="1.5" stroke-linejoin="round" />
     </svg>
+    {#if chart.groundArea}
+      <p class="mt-1 text-xs text-gray-500">
+        Ground: <a class="hover:underline" href={TERRAIN_ATTRIBUTION_URL}>Mapzen Terrain Tiles</a>
+      </p>
+    {/if}
   </figure>
 {/if}
 
