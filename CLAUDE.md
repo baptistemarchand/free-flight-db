@@ -78,10 +78,11 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
     minutes, off the `idx_flights_unprocessed` partial index.
   - **Failures**: D1/R2 errors retry the message. A file that is missing or doesn't
     parse, or a solver crash, is not retried: it gets the `UNPROCESSABLE` bit and a
-    `processed_at`, otherwise the cron would loop on it forever.
-  - **One flight per invocation** (`max_batch_size = 1`), processed synchronously: the
-    solver's module state (below) must not interleave, and a CPU-limit kill then only
-    retries that flight.
+    `processed_at`, otherwise the cron would loop on it forever. Same for a flight still
+    unscored on its 4th delivery (`MAX_SCORE_ATTEMPTS`): the solver has no budget, so a
+    track that hits `cpu_ms` would otherwise come back forever.
+  - **One flight per invocation** (`max_batch_size = 1`): a CPU-limit kill then only
+    retries that flight, and `msg.attempts` counts that flight's deliveries.
 - **Anonymity**: `anonymizeIgc` (`src/lib/anonymize.ts`) produces the stored bytes of an
   anonymous upload. It blanks the H-records PLT/CM2/GID/CID, drops every `L` comment
   (Stodeus encodes a pilot profile with the full name, XCTrack the phone's Android id,
@@ -232,29 +233,34 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
     before shipping, not just the examples that motivated it.
 - **XC scores (`score_xcontest`, `score_ffvl`, and the route distance) come from workers/processor** for new
   uploads, and from the offline backfill (`scripts/backfill-xc-score.ts`,
-  `npm run backfill:xcscore`) for corpus-wide rescoring. `igc-xc-score` is a
-  branch-and-bound solver: ~0.6 s per flight on average over a corpus sample, 20 s for
-  some, minutes in the worst case. That rules out the app's Worker and the upload page:
+  `npm run backfill:xcscore`) for corpus-wide rescoring. The solver is `rustigc-wasm`, the
+  WebAssembly build of rustigc, a branch-and-bound search: 18 ms for the median flight
+  and 2.5 s for the slowest of a 5,000-file corpus sample (2026-12-18, locally). That
+  still rules out the app's Worker and the upload page:
   - NULL means "not processed yet" (`processed_at IS NULL`) or "suspicious".
   - `insertFlight` takes a `NewFlight`, which omits the processed columns. Don't add
     them to it or to `FlightMetadata`/`checkClaimedMetadata`: a client must not be able
     to claim a score or a flag.
-  - The dependency is a **devDependency** used only by `scripts/lib/xcscore.ts`, which
-    the processor and the backfill import. Nothing under `src/` may import it (it's LGPL
-    and heavy; check with `npm run build` and a grep for `flatbush` in `.svelte-kit/`).
-  - The solver keeps module-level state (`geom.init`, a swapped `Point.prototype`
-    distance), so scorings must not interleave in one thread; parallelism is
-    `worker_threads` in the backfill, separate invocations in the processor.
-  - **Budget in loops on the Worker, not milliseconds.** workerd's `Date.now()` doesn't
-    move during synchronous code, so a time budget (the backfill's `{ ms }`, igc-xc-score's
-    `maxcycle`) would never fire there and only the CPU limit would stop the solver. The
-    processor passes `{ loops }` (igc-xc-score's `maxloop`, a count of evaluated
-    solutions). Measured on 299 corpus files (2026-11-08): 18 solutions/ms on average
-    but 6.4/ms on the slowest tracks, so `LOOP_BUDGET` (150k per rule) is sized on the
-    slow rate against `cpu_ms`; 4 of the 299 needed more. Re-measure before raising it.
-  - Options are `trim: true` (auto launch/landing, ignores ground time); when the budget
-    runs out the best score found is stored, with no "optimal" flag. A track with no
-    detected flight stores 0.
+  - The dependency is a **devDependency**, pinned to an exact version (the package is
+    alpha and its API moves), used only by `scripts/lib/xcscore.ts`, which the processor
+    and the backfill import. Nothing under `src/` may import it (GPL-2.0-or-later with
+    the Classpath exception, and a 483 KB wasm; check with `npm run build` and a grep for
+    `rustigc` in `.svelte-kit/`).
+  - The module is instantiated once by `initXcScore`: the processor imports the `.wasm`
+    (wrangler compiles it to a `WebAssembly.Module`), the backfill reads its bytes.
+  - **No budget**: rustigc always runs to completion and has no incremental mode. That
+    replaced igc-xc-score's loop budget (`maxloop`), which stopped 9 of the 5,000 sample
+    flights early. The guard is `MAX_SCORE_ATTEMPTS` in the processor (above).
+  - **The window runs from the first detected takeoff to the last landing**, not over
+    the longest detected flight: rustigc's detection sometimes cuts one flight in two or
+    three. A track with no detected flight stores 0.
+  - `score_ffvl` uses rustigc's `cfd` preset written out without its 15-point minimum
+    (`CFD_NO_MINIMUM`), so a short flight keeps its score. Compare it with the preset
+    when upgrading the package.
+  - Against igc-xc-score on the 5,000-file sample: 97 % of XContest scores within 0.05
+    point, 99.4 % within 0.5. rustigc searches on FCC but reports on WGS84 and doesn't
+    round legs before the 28 % and closing tests, so some FAI triangles that igc-xc-score
+    validated by rounding are no longer FAI.
   - **`distance_xcontest` / `route_xcontest` (migration 0015) come from the same
     XContest solve**, at no extra CPU: the km and type of the route behind
     `score_xcontest`, as XContest shows them: points = km × multiplier, and a triangle's
@@ -262,7 +268,7 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
     alone, up to 40 km off on a badly closed triangle). It is not the longest open distance: a triangle can win the score
     over a longer free flight. Same lifecycle and NULLs as the scores, and written
     together with them. The route is stored as our own codes (`src/lib/xc-route.ts`),
-    mapped from igc-xc-score's rule names in `ROUTE_CODES`; a name it lacks stores NULL,
+    mapped from rustigc's `xcontest` variant names in `ROUTE_CODES`; a name it lacks stores NULL,
     so check that map when upgrading the package.
   - **`speed_xcontest` (migration 0016) is stored only so `/browse` can sort by it** with an
     index: km/h = `distance_xcontest / (duration_s / 3600)`, climbs included, so it is the

@@ -1,17 +1,16 @@
 /**
- * XContest / FFVL scoring with igc-xc-score, for workers/processor and the offline
- * backfill.
+ * XContest / FFVL scoring with rustigc (its WebAssembly build), for workers/processor and
+ * the offline backfill.
  *
- * The solver is a branch-and-bound search: milliseconds for most flights, minutes for
- * near-straight long ones. That is too heavy for the app's Worker and the upload page,
- * so nothing under src/ imports this (see CLAUDE.md).
+ * The solver is a branch-and-bound search: ~20 ms for the median flight, ~2.5 s for the
+ * slowest of a 5,000-file corpus sample. That is still too heavy for the app's Worker and
+ * the upload page, so nothing under src/ imports this (see CLAUDE.md).
  *
- * The solver keeps module-level state (`geom.init`, a swapped `Point.prototype`
- * distance function), so two scorings must never interleave in one thread. Scoring is
- * synchronous here, which guarantees it; parallelism comes from worker_threads.
+ * The module must be instantiated once with `initXcScore` before the first score: the
+ * Worker passes the WebAssembly.Module that wrangler compiles from the .wasm import, Node
+ * passes the file's bytes. There is no budget: the solver runs to completion.
  */
-import IGCParser from 'igc-parser';
-import { scoringRules, solver } from 'igc-xc-score';
+import { initSync, Log, Ruleset } from 'rustigc-wasm';
 import type { XcRoute } from '../../src/lib/xc-route.ts';
 
 /** The processed XC columns of a flight. */
@@ -28,136 +27,97 @@ export interface XcScores {
 }
 
 /**
- * igc-xc-score's XContest rule names → our stored codes. Matched on the name because
- * the rule's `code` ('tri') doesn't tell an open triangle from a closed one.
+ * rustigc's `xcontest` variant names → our stored codes. Matched on the name because the
+ * shape alone doesn't tell an open triangle from a closed one.
  */
 const ROUTE_CODES: Record<string, XcRoute> = {
-  'Free Flight': 'free_flight',
-  'Free Triangle': 'free_triangle',
-  'FAI Triangle': 'fai_triangle',
-  'Closed Free Triangle': 'closed_free_triangle',
-  'Closed FAI Triangle': 'closed_fai_triangle',
+  'free flight': 'free_flight',
+  'free triangle': 'free_triangle',
+  'fai triangle': 'fai_triangle',
+  'closed free triangle': 'closed_free_triangle',
+  'closed fai triangle': 'closed_fai_triangle',
 };
+
+/**
+ * rustigc's `cfd` preset (0.2.0) without its 15-point minimum: a short flight gets its
+ * score rather than none, which /browse can sort on. Compare with the preset when
+ * upgrading the package.
+ */
+const CFD_NO_MINIMUM = {
+  name: 'cfd',
+  rules: [
+    {
+      shape: { type: 'polyline', points: 5 },
+      variants: [{ name: 'distance 3 points', multiplier: 1.0 }],
+    },
+    {
+      shape: { type: 'circuit', turnpoints: 3, min_side: 0, max_side: 1000 },
+      variants: [
+        { name: 'triangle plat', multiplier: 1.2, closing: { type: 'distance', distance_m: 3000.0, penalized: false } },
+        { name: 'triangle plat', multiplier: 1.2, closing: { type: 'ratio', ratio: 0.05, penalized: true } },
+      ],
+    },
+    {
+      shape: { type: 'circuit', turnpoints: 3, min_side: 280, max_side: 1000 },
+      variants: [
+        { name: 'triangle fai', multiplier: 1.4, closing: { type: 'distance', distance_m: 3000.0, penalized: false } },
+        { name: 'triangle fai', multiplier: 1.4, closing: { type: 'ratio', ratio: 0.05, penalized: true } },
+      ],
+    },
+  ],
+};
+
+let rules: { xcontest: Ruleset; ffvl: Ruleset } | null = null;
+
+/** Instantiate the WebAssembly module. Idempotent. */
+export function initXcScore(module: WebAssembly.Module | BufferSource): void {
+  if (rules) return;
+  initSync({ module });
+  rules = { xcontest: Ruleset.preset('xcontest'), ffvl: Ruleset.from_json(JSON.stringify(CFD_NO_MINIMUM)) };
+}
 
 export interface XcScoreResult {
   scores: XcScores;
-  /** True when a rule ran out of budget and the stored score is the best found, not a proven optimum. */
-  truncated: boolean;
   elapsedMs: number;
-  /** Solutions the solver evaluated, summed over both rules: what a `loops` budget counts. */
-  loops: number;
-}
-
-/**
- * Per-rule solver budget. `ms` is wall time and needs a clock that moves during
- * synchronous code, which workerd's doesn't: `Date.now()` is frozen until the next I/O,
- * so a time budget never fires there and only the CPU limit stops the solver. The
- * Worker therefore counts evaluated solutions instead (`loops`, igc-xc-score's
- * `maxloop`), calibrated against `ms` on the local corpus.
- */
-export type XcBudget = { ms: number } | { loops: number };
-
-/** Slices short enough that the budget overshoots by at most one slice. */
-const CYCLE_MS = 250;
-
-type Rules = Parameters<typeof solver>[1];
-type Flight = Parameters<typeof solver>[0];
-
-interface Solved {
-  score: number;
-  /** Km of the winning route, closing gap already taken off. */
-  distance: number;
-  /** Name of the winning rule, e.g. 'FAI Triangle'. */
-  rule: string | null;
-  optimal: boolean;
-  loops: number;
-}
-
-function solve(flight: IGCParser.IGCFile, rules: Rules, budget: XcBudget): Solved {
-  const common = { trim: true, invalid: false, hp: false };
-  // igc-xc-score is typed against igc-parser 1.x; the fix shape it reads (latitude,
-  // longitude, timestamp, valid, altitudes) is unchanged in 2.x.
-  const asFlight = flight as unknown as Flight;
-  type Step = {
-    score?: number;
-    optimal?: boolean;
-    processed?: number;
-    scoreInfo?: { distance?: number; penalty?: number };
-    opt?: { scoring?: { name?: string } };
-  };
-  const done = (v: Step): Solved => ({
-    score: v.score ?? 0,
-    // XContest takes the closing gap off the distance, not only off the points; open
-    // distances have no penalty.
-    distance: (v.scoreInfo?.distance ?? 0) - (v.scoreInfo?.penalty ?? 0),
-    rule: v.opt?.scoring?.name ?? null,
-    optimal: v.optimal === true,
-    loops: v.processed ?? 0,
-  });
-
-  if ('loops' in budget) {
-    // `processed` is cumulative and `maxcycle` unset, so the first next() runs until
-    // the solution is optimal or the loop budget is spent: one call is the whole run.
-    const it = solver(asFlight, rules, { ...common, maxloop: budget.loops } as never);
-    return done(it.next().value as Step);
-  }
-
-  const it = solver(asFlight, rules, { ...common, maxcycle: CYCLE_MS });
-  const start = Date.now();
-  // Driven with next() rather than for..of: the optimal solution is the generator's
-  // *return* value, which for..of drops.
-  for (;;) {
-    const { value } = it.next();
-    if (value.optimal || Date.now() - start >= budget.ms) return done(value as Step);
-  }
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+const NO_FLIGHT: XcScores = { score_xcontest: 0, score_ffvl: 0, distance_xcontest: 0, route_xcontest: null };
+
 /**
- * Score one IGC text under both rule sets. Returns null when the file doesn't parse.
+ * Score one IGC file under both rule sets. Returns null when rustigc can't read it.
+ *
+ * The window runs from the first detected takeoff to the last landing, not over the
+ * longest detected flight alone: rustigc's detection sometimes cuts one real flight in
+ * two or three, and scoring one piece loses most of the route. A track with no
+ * detected flight scores 0 rather than failing, so it counts as done instead of being
+ * retried on every run.
  */
-export function scoreIgc(text: string, budget: XcBudget): XcScoreResult | null {
-  let flight: IGCParser.IGCFile;
+export function scoreIgc(bytes: Uint8Array): XcScoreResult | null {
+  if (!rules) throw new Error('initXcScore() must run before scoreIgc()');
+  const start = Date.now();
+  let log: Log;
   try {
-    flight = IGCParser.parse(text, { lenient: true });
+    log = new Log(bytes);
   } catch {
     return null;
   }
-  return scoreFlight(flight, budget);
-}
-
-/**
- * Score an already parsed flight under both rule sets. A track with no detected flight
- * (no launch/landing found by `trim`) scores 0 rather than failing, so it counts as
- * done instead of being retried on every run.
- */
-export function scoreFlight(flight: IGCParser.IGCFile, budget: XcBudget): XcScoreResult {
-  const start = Date.now();
-  let truncated = false;
-  let loops = 0;
-  const NO_FLIGHT: Solved = { score: 0, distance: 0, rule: null, optimal: true, loops: 0 };
-  const run = (rules: Rules): Solved => {
-    let res: Solved;
-    try {
-      res = solve(flight, rules, budget);
-    } catch (e) {
-      // No launch/landing pair leaves the solver with no root solution to start from.
-      if ((flight as { ll?: unknown[] }).ll?.length === 0) return NO_FLIGHT;
-      throw e;
-    }
-    if (!res.optimal) truncated = true;
-    loops += res.loops;
-    return res;
-  };
-
-  const xc = run(scoringRules.XContest);
-  const ffvl = run(scoringRules.FFVL);
-  const scores: XcScores = {
-    score_xcontest: round2(Math.max(0, xc.score)),
-    score_ffvl: round2(Math.max(0, ffvl.score)),
-    distance_xcontest: round2(Math.max(0, xc.distance)),
-    route_xcontest: xc.rule != null && Object.hasOwn(ROUTE_CODES, xc.rule) ? ROUTE_CODES[xc.rule] : null,
-  };
-  return { scores, truncated, elapsedMs: Date.now() - start, loops };
+  try {
+    const flights = log.flights();
+    if (flights.length === 0) return { scores: NO_FLIGHT, elapsedMs: Date.now() - start };
+    const window = { start: flights[0].start, stop: flights[flights.length - 1].stop };
+    const xc = log.score(rules.xcontest, window);
+    const ffvl = log.score(rules.ffvl, window);
+    const scores: XcScores = {
+      score_xcontest: round2(Math.max(0, xc?.score ?? 0)),
+      score_ffvl: round2(Math.max(0, ffvl?.score ?? 0)),
+      // distance_km already has the closing gap taken off, as XContest shows it.
+      distance_xcontest: round2(Math.max(0, xc?.distance_km ?? 0)),
+      route_xcontest: xc && Object.hasOwn(ROUTE_CODES, xc.description) ? ROUTE_CODES[xc.description] : null,
+    };
+    return { scores, elapsedMs: Date.now() - start };
+  } finally {
+    log.free();
+  }
 }

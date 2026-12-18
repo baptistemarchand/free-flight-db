@@ -1,6 +1,6 @@
 /**
  * Fill `score_xcontest` / `score_ffvl` (migration 0008) and `distance_xcontest` /
- * `route_xcontest` (migration 0015) with igc-xc-score, for corpus-wide (re)scoring.
+ * `route_xcontest` (migration 0015) with rustigc, for corpus-wide (re)scoring.
  * New uploads get them from workers/processor; this is for existing rows and rule changes.
  *
  * Same shape as backfill-suspicious.ts / backfill-takeoff-time.ts, which explain the
@@ -8,8 +8,9 @@
  * folded into one validated `WITH v(...) AS (VALUES ...) UPDATE ... FROM v`). What differs:
  *
  *  - The target set is read first, and only target files are solved. Hashing the whole
- *    corpus is minutes; solving it is hours (~0.5 s per flight on average, some take
- *    seconds), so a periodic run must not re-solve flights that already have a score.
+ *    corpus is minutes; solving it is ~1.5 h of CPU (~30 ms per flight on average, a
+ *    few seconds for the slowest), so a periodic run must not re-solve flights that
+ *    already have a score.
  *    `WHERE distance_xcontest IS NULL` with keyset paging on `id` is a range seek on
  *    `idx_flights_distance_xcontest_id`: it reads only the unscored rows. The four
  *    columns are always written together, so one of them is enough to find the gap; the
@@ -20,7 +21,7 @@
  *    from /stats anyway. Each run first clears the scores of flagged flights, since a
  *    flag can arrive after the score (a new rule, then `backfill-suspicious.ts`); so
  *    run that one first. If a flag is later cleared, the next run scores the flight.
- *  - Results are written as they come, not at the end: a first full pass runs for hours,
+ *  - Results are written as they come, not at the end: a first full pass runs for many minutes,
  *    and a crash must not lose what was already solved. Resume is just re-running.
  *  - `<dir>` is optional. Without it every target is fetched from R2, which is what a
  *    periodic run wants (the new flights are not in the local corpus anyway).
@@ -29,13 +30,14 @@
  *
  * Usage:
  *   npx tsx scripts/backfill-xc-score.ts [<dir>] [--recursive] [--workers=N]
- *       [--concurrency=8] [--budget-ms=20000] [--max-files=N] [--rescore] [--dry-run]
+ *       [--concurrency=8] [--max-files=N] [--rescore] [--dry-run]
  *
  * Auth (env or a gitignored scripts/import.env):
  *   CLOUDFLARE_API_TOKEN   token with D1:Edit + Workers R2 Storage:Read
  *   CLOUDFLARE_ACCOUNT_ID  your account id
  */
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { gunzipSync } from 'node:zlib';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
@@ -43,7 +45,9 @@ import { FLIGHT_ID_RE } from '../src/lib/flight-id.ts';
 import { isXcRoute, type XcRoute } from '../src/lib/xc-route.ts';
 import { D1_DATABASE_ID, R2_BUCKET, loadEnvFile, d1Query, d1Exec, r2Get, runPool, type Creds } from './lib/cf-api.ts';
 import { findIgcFiles, trackHash } from './lib/local-igc.ts';
-import { scoreIgc, type XcScoreResult } from './lib/xcscore.ts';
+import { initXcScore, scoreIgc, type XcScoreResult } from './lib/xcscore.ts';
+
+initXcScore(readFileSync(createRequire(import.meta.url).resolve('rustigc-wasm/rustigc_wasm_bg.wasm')));
 
 const D1_PAGE_SIZE = 10_000;
 /** ~100 bytes of SQL per row, so 500 rows stay far under D1's 100 KB statement limit. */
@@ -60,13 +64,12 @@ interface Scored {
   d: number;
   r: XcRoute | null;
   ms: number;
-  truncated: boolean;
   source: string;
 }
 
 function toScored(id: string, res: XcScoreResult, source: string): Scored {
   const { score_xcontest: x, score_ffvl: f, distance_xcontest: d, route_xcontest: r } = res.scores;
-  return { id, x, f, d, r, ms: res.elapsedMs, truncated: res.truncated, source };
+  return { id, x, f, d, r, ms: res.elapsedMs, source };
 }
 
 // --- Worker: hash a shard of the local corpus, solve the target files ---------------
@@ -74,7 +77,6 @@ interface WorkerInput {
   paths: string[];
   /** track_hash → id of the flights to score. */
   targets: Map<string, string>;
-  budgetMs: number;
 }
 interface WorkerReport {
   rows: Scored[];
@@ -83,7 +85,7 @@ interface WorkerReport {
 }
 
 function runWorker(): void {
-  const { paths, targets, budgetMs } = workerData as WorkerInput;
+  const { paths, targets } = workerData as WorkerInput;
   const port = parentPort!;
   let report: WorkerReport = { rows: [], scanned: 0, failed: [] };
   let lastFlush = Date.now();
@@ -95,14 +97,14 @@ function runWorker(): void {
 
   for (const path of paths) {
     try {
-      const text = new TextDecoder().decode(gunzipSync(readFileSync(path)));
-      const track = trackHash(text);
+      const bytes = gunzipSync(readFileSync(path));
+      const track = trackHash(new TextDecoder().decode(bytes));
       const id = targets.get(track);
       // A duplicate file of the same track would be solved twice; dropping it here
       // keeps that to one per worker.
       if (id !== undefined) {
         targets.delete(track);
-        const res = scoreIgc(text, { ms: budgetMs });
+        const res = scoreIgc(bytes);
         if (res) report.rows.push(toScored(id, res, path));
         else report.failed.push(path);
       }
@@ -121,7 +123,6 @@ interface Args {
   recursive: boolean;
   workers: number;
   concurrency: number;
-  budgetMs: number;
   maxFiles: number | null;
   rescore: boolean;
   dryRun: boolean;
@@ -129,7 +130,7 @@ interface Args {
 
 const usage = () =>
   'Usage: npx tsx scripts/backfill-xc-score.ts [<dir>] [--recursive] [--workers=N]\n' +
-  '       [--concurrency=8] [--budget-ms=20000] [--max-files=N] [--rescore] [--dry-run]';
+  '       [--concurrency=8] [--max-files=N] [--rescore] [--dry-run]';
 
 function fail(msg: string): never {
   console.error(`Error: ${msg}`);
@@ -142,7 +143,6 @@ function parseArgs(argv: string[]): Args {
     recursive: false,
     workers: Math.max(1, availableParallelism() - 1),
     concurrency: 8,
-    budgetMs: 20_000,
     maxFiles: null,
     rescore: false,
     dryRun: false,
@@ -153,7 +153,6 @@ function parseArgs(argv: string[]): Args {
     else if (a === '--rescore') args.rescore = true;
     else if (a.startsWith('--workers=')) args.workers = Math.max(1, Number(a.slice(10)) || 1);
     else if (a.startsWith('--concurrency=')) args.concurrency = Math.max(1, Number(a.slice(14)) || 8);
-    else if (a.startsWith('--budget-ms=')) args.budgetMs = Math.max(100, Number(a.slice(12)) || 20_000);
     else if (a.startsWith('--max-files=')) args.maxFiles = Math.max(0, Number(a.slice(12)) || 0);
     else if (a.startsWith('--')) fail(`Unknown flag: ${a}\n${usage()}`);
     else positional.push(a);
@@ -290,14 +289,12 @@ class Writer {
 // --- Report -------------------------------------------------------------------------
 class Tally {
   solved = 0;
-  truncated = 0;
   totalMs = 0;
   slowest: Scored[] = [];
 
   add(r: Scored): void {
     this.solved++;
     this.totalMs += r.ms;
-    if (r.truncated) this.truncated++;
     this.slowest.push(r);
     this.slowest.sort((a, b) => b.ms - a.ms);
     this.slowest.length = Math.min(this.slowest.length, 5);
@@ -305,7 +302,7 @@ class Tally {
 
   print(): void {
     const avg = this.solved ? Math.round(this.totalMs / this.solved) : 0;
-    console.log(`  ${this.solved} solved, avg ${avg} ms, ${this.truncated} hit the budget (best found stored).`);
+    console.log(`  ${this.solved} solved, avg ${avg} ms.`);
     for (const r of this.slowest) console.log(`    ${r.ms} ms  ${r.source}`);
   }
 }
@@ -326,7 +323,7 @@ async function scanCorpus(args: Args, targets: Map<string, string | null>, onRow
       // Stride sharding, as in backfill-takeoff-time.ts: file sizes drift by era.
       const shard = paths.filter((_, i) => i % n === k);
       return new Promise<void>((resolve, reject) => {
-        const input: WorkerInput = { paths: shard, targets: shardTargets, budgetMs: args.budgetMs };
+        const input: WorkerInput = { paths: shard, targets: shardTargets };
         const worker = new Worker(new URL(import.meta.url), { workerData: input });
         worker.on('message', (m: WorkerReport) => {
           for (const r of m.rows) onRow(r);
@@ -387,7 +384,7 @@ async function main() {
       if (writer.aborted) return;
       try {
         const obj = await r2Get(creds, R2_BUCKET, `${id}.igc`);
-        const res = obj && scoreIgc(new TextDecoder().decode(obj.body), { ms: args.budgetMs });
+        const res = obj && scoreIgc(new Uint8Array(obj.body));
         if (res) {
           onRow(toScored(id, res, `r2:${id}`));
           return;

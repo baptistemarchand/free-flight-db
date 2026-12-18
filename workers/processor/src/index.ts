@@ -14,7 +14,10 @@ import { FLIGHT_ID_RE } from '../../../src/lib/flight-id.ts';
 import { gliderKey, resolveGliderSql } from '../../../src/lib/glider.ts';
 import { gunzipCapped, isGzip } from '../../../src/lib/gzip.ts';
 import { SUSPICIOUS, suspiciousFlags, trackFixes, trackFlags } from '../../../src/lib/suspicious.ts';
-import { scoreFlight } from '../../../scripts/lib/xcscore.ts';
+import { initXcScore, scoreIgc } from '../../../scripts/lib/xcscore.ts';
+import xcScoreWasm from 'rustigc-wasm/rustigc_wasm_bg.wasm';
+
+initXcScore(xcScoreWasm);
 
 interface ProcessMessage {
   id: string;
@@ -30,17 +33,14 @@ interface Env {
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 /**
- * Solver budget per rule, in evaluated solutions rather than milliseconds: workerd's
- * clock doesn't move during synchronous code (see `XcBudget`).
- *
- * Measured locally on 299 corpus files with the backfill's 20 s budget: 18 solutions/ms
- * on average, but only 6.4/ms on the slowest kind of track, since a solution's cost
- * grows with the track. Sized on that worst rate: 150k is ~24 s per rule locally, so
- * two rules stay under cpu_ms (300 s, one flight per invocation) even if prod runs 4×
- * slower than a laptop, as the app's uploads did. 4 of the 299 files needed more and
- * get the best score found so far, as on a backfill timeout.
+ * Deliveries after which a flight is no longer scored. The solver has no budget, so a
+ * track that hits cpu_ms is killed with its invocation and the message comes back: on
+ * this attempt it gets UNPROCESSABLE and a processed_at instead, otherwise the retries
+ * and then the cron would send it back forever. Below max_retries + 1 (wrangler.toml),
+ * so the last delivery is the one that settles it. The slowest of a 5,000-file corpus
+ * sample took 2.5 s locally, so a real kill is not expected.
  */
-const LOOP_BUDGET = 150_000;
+const MAX_SCORE_ATTEMPTS = 3;
 
 /** Uploads younger than this are left to their own message, so the sweep doesn't double them. */
 const SWEEP_MIN_AGE_S = 600;
@@ -64,13 +64,23 @@ const UNPROCESSABLE: Outcome = { suspicious: SUSPICIOUS.UNPROCESSABLE, ...NOT_SC
  * meaningless score. Pure CPU, so any throw here is the file's fault (or a solver bug)
  * and would fail again on retry: it maps to UNPROCESSABLE instead of a retry loop.
  */
-function analyze(id: string, text: string, row: { duration_s: number; max_altitude: number | null }): Outcome {
+function analyze(
+  id: string,
+  bytes: Uint8Array,
+  row: { duration_s: number; max_altitude: number | null },
+  attempt: number,
+): Outcome {
   try {
-    const parsed = IGCParser.parse(text, { lenient: true });
+    const parsed = IGCParser.parse(new TextDecoder().decode(bytes), { lenient: true });
     const suspicious = suspiciousFlags({ ...row, suspicious: trackFlags(trackFixes(parsed)) });
     if (suspicious != null) return { suspicious, ...NOT_SCORED };
-    const { scores } = scoreFlight(parsed, { loops: LOOP_BUDGET });
-    return { suspicious: null, ...scores };
+    if (attempt > MAX_SCORE_ATTEMPTS) {
+      console.error(`${id}: not scored, attempt ${attempt} (earlier ones likely hit cpu_ms)`);
+      return UNPROCESSABLE;
+    }
+    const res = scoreIgc(bytes);
+    if (!res) return UNPROCESSABLE;
+    return { suspicious: null, ...res.scores };
   } catch (e) {
     console.error(`${id}: could not analyze`, e);
     return UNPROCESSABLE;
@@ -78,7 +88,7 @@ function analyze(id: string, text: string, row: { duration_s: number; max_altitu
 }
 
 /** I/O errors (D1, R2) propagate, so the caller retries the message. */
-async function processFlight(env: Env, id: string): Promise<void> {
+async function processFlight(env: Env, id: string, attempt: number): Promise<void> {
   const row = await env.DB.prepare('SELECT duration_s, max_altitude, glider_type FROM flights WHERE id = ?')
     .bind(id)
     .first<{ duration_s: number; max_altitude: number | null; glider_type: string | null }>();
@@ -93,7 +103,7 @@ async function processFlight(env: Env, id: string): Promise<void> {
     // The binding returns the stored bytes as-is, and R2 holds gzip only.
     const raw = await obj.arrayBuffer();
     const buf = isGzip(raw) ? await gunzipCapped(raw, MAX_FILE_BYTES).catch(() => null) : raw;
-    outcome = buf ? analyze(id, new TextDecoder().decode(buf), row) : UNPROCESSABLE;
+    outcome = buf ? analyze(id, new Uint8Array(buf), row, attempt) : UNPROCESSABLE;
   }
 
   // The glider link comes from metadata, not the file, so even an unprocessable flight
@@ -135,9 +145,8 @@ async function processFlight(env: Env, id: string): Promise<void> {
 
 export default {
   /**
-   * One message at a time, never concurrently: igc-xc-score keeps module-level state, so
-   * two scorings must not interleave. Synchronous solving already guarantees that inside
-   * an isolate; awaiting each flight before the next keeps it obvious.
+   * One message at a time (max_batch_size = 1), so a CPU-limit kill only retries that
+   * flight and the attempt count below is that flight's own.
    */
   async queue(batch: MessageBatch<ProcessMessage>, env: Env): Promise<void> {
     const seen = new Set<string>();
@@ -149,7 +158,7 @@ export default {
       }
       seen.add(id);
       try {
-        await processFlight(env, id);
+        await processFlight(env, id, msg.attempts);
         msg.ack();
       } catch (e) {
         console.error(`${id}: processing failed, will retry`, e);

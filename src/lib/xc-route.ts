@@ -1,6 +1,6 @@
 /**
  * Route types of the XContest rules, as stored in `flights.route_xcontest` (migration
- * 0015). Codes are ours, not igc-xc-score's display names, so an upstream rename can't
+ * 0015). Codes are ours, not the solver's variant names, so an upstream rename can't
  * change persisted values: map new names onto these rather than renaming a code.
  *
  * Kept apart from scripts/lib/xcscore.ts so that src/ can label routes without

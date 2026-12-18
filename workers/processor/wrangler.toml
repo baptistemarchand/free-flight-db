@@ -1,6 +1,6 @@
 # Consumer of the flight-processing queue: glitch checks and XC scores for every new
-# upload. A separate Worker because scoring takes ~0.5 s of CPU per flight on average
-# and minutes in the worst case, which needs Workers Paid's raised CPU limit; the app
+# upload. A separate Worker because scoring takes ~20 ms of CPU for the median flight
+# and seconds in the worst case, which needs Workers Paid's raised CPU limit; the app
 # itself never runs it. Deploy: npm run processor:deploy
 name = "open-igc-processor"
 main = "src/index.ts"
@@ -19,8 +19,8 @@ binding = "BUCKET"
 bucket_name = "open-igc"
 
 [limits]
-# Per invocation, so per batch: max_batch_size × the worst case of one flight (two
-# rules, each capped by LOOP_BUDGET in src/index.ts) must stay below this.
+# Per invocation, so per batch. The solver has no budget: a flight that hits this is
+# killed and retried, then left unscored (MAX_SCORE_ATTEMPTS in src/index.ts).
 cpu_ms = 300000
 
 [[queues.consumers]]
