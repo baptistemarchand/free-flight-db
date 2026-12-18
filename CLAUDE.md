@@ -329,8 +329,8 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   flights). A search reads the circle's whole latitude band, every longitude, hence the
   50 km radius cap. The distance is equirectangular with `cos(lat)` computed on the Worker:
   no trigonometry in SQL, metres of error at that radius. "Passes through" is not
-  supported: it needs per-flight track data in D1 (a grid of ~1 km cells measured at ~78
-  per flight, ~14.5M rows), which is a separate piece of work.
+  supported: it needs per-flight track data in D1 (e.g. a grid of the ~1 km cells each
+  flight crosses), which is a separate piece of work.
 
 - **Uploads are rejected** for: >5 MB, unparseable, <5 valid fixes, bad date,
   out-of-range coords, or an id already in D1. `ingestIgc`/`extractMetadata` never throw on bad input — they

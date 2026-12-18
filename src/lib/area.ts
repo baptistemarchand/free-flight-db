@@ -13,8 +13,7 @@ export interface AreaFilter {
 
 export const DEFAULT_RADIUS_KM = 5;
 // An area search reads the whole latitude band of its circle (migration 0018), so the radius
-// bounds what one search costs: ~35k index entries at 25 km around Annecy, the densest area.
-// 50 km is wide enough for any takeoff region.
+// bounds what one search costs. 50 km is wide enough for any takeoff region.
 export const MIN_RADIUS_KM = 0.1;
 export const MAX_RADIUS_KM = 50;
 
