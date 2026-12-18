@@ -21,19 +21,19 @@ Internal record behind the public [privacy page](../src/routes/privacy/+page.sve
 - **Tracks: legitimate interest.**
   - Interest: an open dataset for research and for the sport.
   - Necessity: the track and its times are the dataset. Names, serial numbers and comments aren't needed, so they are removed.
-  - Balance: a track can reveal a home landing field or habits (the browse page can list the flights that take off or land near a point), and can be matched with flights published elsewhere under a name. What weighs the other way: pilots provide the files themselves, removal is unconditional, names are off by default, exact upload times are hidden.
+  - Balance: a track can reveal a home landing field or habits (the browse page can list the flights that take off or land near a point), and can be matched with flights published elsewhere under a name. What weighs the other way: pilots provide the files themselves, removal is unconditional, names are off by default.
 - A stored "anonymous" flight is **pseudonymous**, not anonymous in the GDPR sense. It stays personal data: never write otherwise on the site.
 
 ## Measures
 
 - `anonymizeIgc` runs in the browser, then again on the server.
-- Upload and processing times are cut to the day wherever rows leave the server (`coarsenTimes`).
+- Upload and processing times are cut to the day on flight rows that leave the server (`coarsenTimes`). The exception is `/history`, a log of uploads and reports with their exact time: it can show which flights were uploaded together, so which anonymous flights likely share a pilot.
 - Flight pages that show a name are `noindex`.
 - No cookies, analytics, accounts or IP addresses in our tables.
 
 ## Removal requests
 
-Pilots email privacy@free-flight-db.org with the links of their flights. Answer within one month. A flight can be in four places: its D1 row, its file in R2, the zips online, `.dump/`.
+Pilots email privacy@free-flight-db.org with the links of their flights. Answer within one month. A flight can be in five places: its D1 row, its `history` rows (`DELETE FROM history WHERE json_extract(data, '$.flight_id') = ?`), its file in R2, the zips online, `.dump/`.
 
 ## Data breach
 

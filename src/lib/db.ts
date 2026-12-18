@@ -200,6 +200,54 @@ export async function reportSuspicious(db: D1Database, id: string): Promise<bool
   return res.meta.changes > 0;
 }
 
+/** Visitor actions logged in `history` (migration 0022), the values its CHECK allows. */
+export type ActionType = 'FLIGHT_UPLOAD' | 'FLIGHT_REPORT';
+
+/** The JSON stored in `history.data`, per action type. */
+export interface ActionData {
+  FLIGHT_UPLOAD: { flight_id: string };
+  FLIGHT_REPORT: { flight_id: string };
+}
+
+export type HistoryEntry = {
+  [T in ActionType]: { created_at: number; action_type: T; data: ActionData[T] };
+}[ActionType];
+
+/**
+ * Append one action to `history`. Never throws: the log is for watching the site, so a
+ * failed write must not fail the upload or the report it describes.
+ */
+export async function logAction<T extends ActionType>(
+  db: D1Database,
+  type: T,
+  data: ActionData[T],
+  createdAt = Math.floor(Date.now() / 1000),
+): Promise<void> {
+  try {
+    await db
+      .prepare('INSERT INTO history (created_at, action_type, data) VALUES (?, ?, ?)')
+      .bind(createdAt, type, JSON.stringify(data))
+      .run();
+  } catch (e) {
+    console.error(`Could not log ${type}`, e);
+  }
+}
+
+/** Rows /history shows: enough to see recent activity, few enough to stay cheap. */
+export const HISTORY_LIMIT = 500;
+
+/**
+ * The newest actions, newest first, exact times: unlike flight rows, these don't go
+ * through `coarsenTimes`. Reads `HISTORY_LIMIT` rows off `idx_history_created_at`.
+ */
+export async function getHistory(db: D1Database): Promise<HistoryEntry[]> {
+  const { results } = await db
+    .prepare('SELECT created_at, action_type, data FROM history ORDER BY created_at DESC, rowid DESC LIMIT ?')
+    .bind(HISTORY_LIMIT)
+    .all<{ created_at: number; action_type: ActionType; data: string }>();
+  return results.map((r) => ({ ...r, data: JSON.parse(r.data) }) as HistoryEntry);
+}
+
 export interface Stats {
   computedAt: number;
   flightCount: number;

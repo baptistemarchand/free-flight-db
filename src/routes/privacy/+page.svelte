@@ -49,8 +49,8 @@
     copy of the file.
   </li>
   <li>
-    The flight is deleted from the site, the API and the zip of all flights. Database backups keep its metadata for up
-    to 30 more days.
+    The flight is deleted from the site, its log entries, the API and the zip of all flights. Database backups keep its
+    metadata for up to 30 more days.
   </li>
   <li>We can't take back copies that other people have already downloaded.</li>
 </ul>
@@ -68,7 +68,10 @@
       'See what anonymizing removes',
     )}. It doesn't hide the track, which can be enough to recognize a pilot.
   </li>
-  <li><strong>Upload time.</strong> The site, the API and the zip show only the day.</li>
+  <li>
+    <strong>Upload time.</strong> Flight pages, the API and the zip show only the day. A log of recent uploads and reports
+    shows the exact time, which can reveal that several anonymous flights were uploaded together.
+  </li>
   <li>
     <strong>Visits.</strong> There are no accounts, cookies, ads or analytics. Our host receives your IP address and browser
     details to deliver the pages and block attacks. We don't store them with the flights.

@@ -1,7 +1,7 @@
 import { error, fail } from '@sveltejs/kit';
 import { dev } from '$app/environment';
 import type { Actions, PageServerLoad } from './$types';
-import { getFlight, reportSuspicious } from '$lib/db';
+import { getFlight, logAction, reportSuspicious } from '$lib/db';
 import { FLIGHT_ID_RE } from '$lib/flight-id';
 import { parseRoutePoints } from '$lib/xc-route';
 
@@ -32,6 +32,7 @@ export const actions: Actions = {
     if (!platform?.env) return fail(503, { error: 'Database unavailable.' });
     if (!FLIGHT_ID_RE.test(params.id)) return fail(404, { error: 'Flight not found.' });
     if (!(await reportSuspicious(platform.env.DB, params.id))) return fail(404, { error: 'Flight not found.' });
+    await logAction(platform.env.DB, 'FLIGHT_REPORT', { flight_id: params.id });
     return { reported: true };
   },
 };

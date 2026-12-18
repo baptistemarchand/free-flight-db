@@ -10,11 +10,12 @@
 #
 # /flights is the bulk JSON API: 1000 rows a page, with a `next` link that would walk
 # a crawler through the entire corpus. /f/ streams raw .igc files through the Worker.
-# Neither has any business in a search index. /sus is a moderation list, not linked
-# from anywhere.
+# Neither has any business in a search index. /sus is a moderation list and /history a
+# log of uploads and reports, neither linked from anywhere.
 
 User-agent: *
 Disallow: /browse?
 Disallow: /flights
 Disallow: /f/
 Disallow: /sus
+Disallow: /history

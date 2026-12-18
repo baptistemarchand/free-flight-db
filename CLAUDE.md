@@ -97,6 +97,12 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
 - **Rows leaving the server go through `coarsenTimes`** (`src/lib/db.ts`): `uploaded_at` and
   `processed_at` are cut to the day, because files uploaded seconds apart are one pilot's. D1
   keeps the exact values. Any new query or export of these columns needs it.
+- **`history` logs visitor actions** (migration 0022): `FLIGHT_UPLOAD` from `ingestIgc`,
+  after the R2 put, and `FLIGHT_REPORT` from the flight page's report action, each with
+  `{"flight_id"}` as JSON `data`. `/history`, linked from nowhere, shows the newest
+  `HISTORY_LIMIT` rows with their **exact** time: a deliberate exception to `coarsenTimes`,
+  written up in `/privacy` and `docs/gdpr.md`. Written by the app, never by a trigger, so
+  bulk imports log nothing. `logAction` never throws: a failed log fails no upload.
 - **Removals are asked for by email**, as `/privacy` and `/faq` say. Keep `/privacy` and
   `docs/gdpr.md` in sync with what the code does.
 - **Metadata is parsed once, at upload** (`extractMetadata` in `src/lib/igc.ts`, via

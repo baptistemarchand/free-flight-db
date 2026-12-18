@@ -1,5 +1,5 @@
 import type { D1Database, Queue, R2Bucket } from '@cloudflare/workers-types';
-import { deleteFlight, findByTrackHash, insertFlight, type NewFlight } from '$lib/db';
+import { deleteFlight, findByTrackHash, insertFlight, logAction, type NewFlight } from '$lib/db';
 import { newFlightId, trackKey } from '$lib/flight-id';
 import { anonymizeIgc, checkClaimedMetadata, extractMetadata, type ExtractResult } from '$lib/igc';
 import { gunzipCapped, gzip, isGzip } from '$lib/gzip';
@@ -132,6 +132,9 @@ export async function ingestIgc(env: IngestEnv, body: ArrayBuffer, opts: IngestO
   } catch (e) {
     console.error(`Could not queue ${id} for processing`, e);
   }
+
+  // After the R2 put: a flight undone by `deleteFlight` above leaves no trace in the log.
+  await logAction(env.DB, 'FLIGHT_UPLOAD', { flight_id: id }, opts.uploadedAt);
 
   return { ok: true, flight };
 }
