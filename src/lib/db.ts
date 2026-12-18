@@ -1,4 +1,5 @@
 import type { D1Database } from '@cloudflare/workers-types';
+import type { AreaFilter, AreaMode } from './area';
 import type { FlightMetadata } from './igc';
 
 /** A full flight row as stored in D1. */
@@ -372,11 +373,22 @@ const SORT_COLUMNS = {
 } as const;
 export type SortKey = keyof typeof SORT_COLUMNS;
 
+/** Which point of the flight an area filter tests, and the index that serves it (0018).
+ *  Whitelisted like SORT_COLUMNS: these names are interpolated into the SQL. */
+const AREA_COLUMNS = {
+  takeoff: { lat: 'takeoff_lat', lon: 'takeoff_lon', index: 'idx_flights_takeoff_pos' },
+  landing: { lat: 'landing_lat', lon: 'landing_lon', index: 'idx_flights_landing_pos' },
+} as const satisfies Record<AreaMode, { lat: string; lon: string; index: string }>;
+
+/** Metres per degree of latitude, on a sphere of the mean Earth radius. */
+const M_PER_DEG = 111_195;
+
 export interface SearchParams {
   pilot?: string;
   glider?: string;
   from?: string; // ISO date
   to?: string; // ISO date
+  area?: AreaFilter;
   sort?: SortKey;
   dir?: 'asc' | 'desc';
   limit?: number;
@@ -416,6 +428,41 @@ export async function searchFlights(db: D1Database, p: SearchParams): Promise<Se
     args.push(p.to);
   }
 
+  // The caller bounds the radius (see browse/+page.server.ts), so the box stays small. The box
+  // lets the index skip what lies outside it; the distance check then trims the corners. The
+  // distance is equirectangular, cos(lat) taken once at the centre: under a 50 km radius its
+  // error is a few metres, and it needs no trigonometry in SQL. The antimeridian isn't handled:
+  // a circle that crosses it loses the part on the other side.
+  let fromSql = 'flights f';
+  if (p.area) {
+    const { lat, lon, radiusKm } = p.area;
+    const col = AREA_COLUMNS[p.area.mode];
+    const radiusM = radiusKm * 1000;
+    const kx = M_PER_DEG * Math.cos((lat * Math.PI) / 180);
+    const dLat = radiusM / M_PER_DEG;
+    const dLon = kx > 0 ? radiusM / kx : 180;
+    where.push(
+      `${col.lat} BETWEEN ? AND ?`,
+      `${col.lon} BETWEEN ? AND ?`,
+      `((${col.lat} - ?) * ${M_PER_DEG}) * ((${col.lat} - ?) * ${M_PER_DEG}) +
+       ((${col.lon} - ?) * ?) * ((${col.lon} - ?) * ?) <= ?`,
+    );
+    args.push(
+      lat - dLat,
+      lat + dLat,
+      Math.max(lon - dLon, -180),
+      Math.min(lon + dLon, 180),
+      lat,
+      lat,
+      lon,
+      kx,
+      lon,
+      kx,
+      radiusM * radiusM,
+    );
+    fromSql = `flights f INDEXED BY ${col.index}`;
+  }
+
   const filtered = where.length > 0;
   const whereSql = `WHERE ${['processed_at IS NOT NULL', 'suspicious IS NULL', ...where].join(' AND ')}`;
   const sortCol = SORT_COLUMNS[p.sort ?? 'date'];
@@ -438,7 +485,7 @@ export async function searchFlights(db: D1Database, p: SearchParams): Promise<Se
     total = all - (flagged?.n ?? 0) - (pending?.n ?? 0);
   } else {
     const totalRow = await db
-      .prepare(`SELECT COUNT(*) AS n FROM flights ${whereSql}`)
+      .prepare(`SELECT COUNT(*) AS n FROM ${fromSql} ${whereSql}`)
       .bind(...args)
       .first<{ n: number }>();
     total = totalRow?.n ?? 0;
@@ -455,7 +502,7 @@ export async function searchFlights(db: D1Database, p: SearchParams): Promise<Se
   // `f.id`, qualified: the glider join brings two more `id` columns.
   const { results } = await db
     .prepare(
-      `SELECT f.*, ${GLIDER_COLUMNS} FROM flights f ${GLIDER_JOIN} ${whereSql}
+      `SELECT f.*, ${GLIDER_COLUMNS} FROM ${fromSql} ${GLIDER_JOIN} ${whereSql}
        ORDER BY ${sortCol} ${dir}, f.id ${dir}
        LIMIT ? OFFSET ?`,
     )

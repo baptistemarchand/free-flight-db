@@ -112,8 +112,9 @@
     )}.
   </li>
   <li>
-    <strong>OpenStreetMap Foundation</strong> (United Kingdom) provides the map on flight pages. Your browser loads it
-    from their servers, so they receive your IP address and the area shown. Those servers are spread around the world. {@render link(
+    <strong>OpenStreetMap Foundation</strong> (United Kingdom) provides the map on flight pages, and on the browse page
+    once you open its area search. Your browser loads it from their servers, so they receive your IP address and the
+    area shown. Those servers are spread around the world. {@render link(
       'https://osmfoundation.org/wiki/Privacy_Policy',
       'Privacy policy',
     )}.

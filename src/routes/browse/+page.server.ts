@@ -1,5 +1,6 @@
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
+import { parseArea } from '$lib/area';
 import { searchFlights, type SortKey } from '$lib/db';
 
 const PAGE_SIZE = 50;
@@ -28,6 +29,7 @@ export const load: PageServerLoad = async ({ url, platform, setHeaders }) => {
     glider: q.get('glider') ?? undefined,
     from: q.get('from') ?? undefined,
     to: q.get('to') ?? undefined,
+    area: parseArea(q),
   };
 
   const { flights, total } = await searchFlights(platform.env.DB, {

@@ -21,7 +21,7 @@ Internal record behind the public [privacy page](../src/routes/privacy/+page.sve
 - **Tracks: legitimate interest.**
   - Interest: an open dataset for research and for the sport.
   - Necessity: the track and its times are the dataset. Names, serial numbers and comments aren't needed, so they are removed.
-  - Balance: a track can reveal a home landing field or habits, and can be matched with flights published elsewhere under a name. What weighs the other way: pilots provide the files themselves, removal is unconditional, names are off by default, exact upload times are hidden.
+  - Balance: a track can reveal a home landing field or habits (the browse page can list the flights that take off or land near a point), and can be matched with flights published elsewhere under a name. What weighs the other way: pilots provide the files themselves, removal is unconditional, names are off by default, exact upload times are hidden.
 - A stored "anonymous" flight is **pseudonymous**, not anonymous in the GDPR sense. It stays personal data: never write otherwise on the site.
 
 ## Measures

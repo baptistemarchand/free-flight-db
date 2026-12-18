@@ -1,5 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
+  import AreaPicker from '$lib/AreaPicker.svelte';
+  import { areaParams, DEFAULT_RADIUS_KM, type AreaMode } from '$lib/area';
   import { formatDistance, formatDuration, formatScore, formatSpeed } from '$lib/format';
   import type { SortKey } from '$lib/db';
   import { formatRoute, routeClass } from '$lib/xc-route';
@@ -13,14 +15,35 @@
   let glider = $state(data.filters.glider ?? '');
   let from = $state(data.filters.from ?? '');
   let to = $state(data.filters.to ?? '');
+  let areaMode: AreaMode = $state(data.filters.area?.mode ?? 'takeoff');
+  let areaLat = $state(data.filters.area?.lat.toFixed(5) ?? '');
+  let areaLon = $state(data.filters.area?.lon.toFixed(5) ?? '');
+  let areaRadius: number | null = $state(data.filters.area?.radiusKm ?? DEFAULT_RADIUS_KM);
+  let areaOpen = $state(data.filters.area != null);
 
-  const hasFilter = $derived(pilot.trim() !== '' || glider.trim() !== '' || from !== '' || to !== '');
+  const hasFilter = $derived(
+    pilot.trim() !== '' ||
+      glider.trim() !== '' ||
+      from !== '' ||
+      to !== '' ||
+      (areaLat.trim() !== '' && areaLon.trim() !== ''),
+  );
+
+  const areaSummary = $derived.by(() => {
+    const a = data.filters.area;
+    if (!a) return null;
+    const what = a.mode === 'takeoff' ? 'Taking off' : 'Landing';
+    return `${what} within ${a.radiusKm} km of ${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}`;
+  });
 
   function clearFilters() {
     pilot = '';
     glider = '';
     from = '';
     to = '';
+    areaLat = '';
+    areaLon = '';
+    areaRadius = DEFAULT_RADIUS_KM;
     goto('/browse');
   }
 
@@ -31,6 +54,7 @@
     if (data.filters.glider) p.set('glider', data.filters.glider);
     if (data.filters.from) p.set('from', data.filters.from);
     if (data.filters.to) p.set('to', data.filters.to);
+    if (data.filters.area) for (const [k, v] of Object.entries(areaParams(data.filters.area))) p.set(k, v);
     p.set('sort', data.sort);
     p.set('dir', data.dir);
     p.set('page', String(data.page));
@@ -81,9 +105,18 @@
     disabled={!hasFilter}>Search</button
   >
   <button class="self-center text-sm text-gray-500" type="button" onclick={clearFilters}>Clear</button>
+  <AreaPicker
+    bind:mode={areaMode}
+    bind:lat={areaLat}
+    bind:lon={areaLon}
+    bind:radius={areaRadius}
+    bind:open={areaOpen}
+  />
 </form>
 
-<p class="text-sm text-gray-500">{data.total} flight{data.total === 1 ? '' : 's'}</p>
+<p class="text-sm text-gray-500">
+  {data.total} flight{data.total === 1 ? '' : 's'}{#if areaSummary}&ensp;·&ensp;{areaSummary}{/if}
+</p>
 
 {#if data.flights.length === 0}
   <p>No flights match. <a href="/upload">Upload the first one?</a></p>
