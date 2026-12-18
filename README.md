@@ -3,12 +3,6 @@
 A free, open database of paragliding flights. Upload yours, browse everyone's.
 Anyone can upload their `.igc` files and browse everyone else's.
 
-Three pages:
-
-- **Upload** — add one or many IGC files (public domain / CC0).
-- **Browse** — search by pilot, date, and glider; sort by duration, altitude, or date.
-- **Flight** — textual metadata for a flight + a `.igc` download link.
-
 ## Architecture
 
 Serverless on Cloudflare: one SvelteKit app and one queue-consumer Worker.
