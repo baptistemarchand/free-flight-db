@@ -159,20 +159,14 @@
         attribution: '© OpenStreetMap contributors',
       }).addTo(map);
 
-      // The XContest route, as XContest draws it: legs between the turnpoints and, on a
-      // circuit, thin lines from the entry and to the exit plus the closing gap between them.
+      // The legs of the XContest route only: on a circuit, the triangle between the
+      // turnpoints, without the lines to its entry and exit or the closing gap.
       // Added before the track, so the track is drawn over it.
       const route = data.route;
       if (route) {
         const pts = route.points;
         const legs = route.circuit ? [...pts.slice(1, -1), pts[1]] : pts;
-        L.polyline(legs, { color: '#f59e0b', weight: 3, interactive: false }).addTo(map);
-        if (route.circuit) {
-          const closing = { color: '#ea580c', weight: 1.5, dashArray: '4 4', interactive: false };
-          L.polyline([pts[0], pts[1]], closing).addTo(map);
-          L.polyline([pts[pts.length - 2], pts[pts.length - 1]], closing).addTo(map);
-          L.polyline([pts[pts.length - 1], pts[0]], { color: '#16a34a', weight: 2, interactive: false }).addTo(map);
-        }
+        L.polyline(legs, { color: '#f59e0b', weight: 1.5, interactive: false }).addTo(map);
       }
 
       const line = L.polyline(track, { color: '#2563eb', weight: 3 }).addTo(map);
