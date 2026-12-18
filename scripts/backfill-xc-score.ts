@@ -23,6 +23,9 @@
  *    run that one first. If a flag is later cleared, the next run scores the flight.
  *  - Results are written as they come, not at the end: a first full pass runs for many minutes,
  *    and a crash must not lose what was already solved. Resume is just re-running.
+ *  - A track with no detected flight is flagged NO_FLIGHT (src/lib/suspicious.ts) and
+ *    keeps NULL scores, as the processor does. It is then suspicious, so no later run
+ *    targets it again, even after a scorer upgrade: clear the bit by hand for that.
  *  - `<dir>` is optional. Without it every target is fetched from R2, which is what a
  *    periodic run wants (the new flights are not in the local corpus anyway).
  *
@@ -42,6 +45,7 @@ import { availableParallelism } from 'node:os';
 import { gunzipSync } from 'node:zlib';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { FLIGHT_ID_RE } from '../src/lib/flight-id.ts';
+import { SUSPICIOUS } from '../src/lib/suspicious.ts';
 import { isXcRoute, type XcRoute } from '../src/lib/xc-route.ts';
 import { D1_DATABASE_ID, R2_BUCKET, loadEnvFile, d1Query, d1Exec, r2Get, runPool, type Creds } from './lib/cf-api.ts';
 import { findIgcFiles, trackHash } from './lib/local-igc.ts';
@@ -56,18 +60,20 @@ const MAX_CONSECUTIVE_FAILURES = 3;
 /** Solving is slow, so workers report often enough for progress and incremental writes. */
 const WORKER_FLUSH_MS = 5_000;
 
+/** The scores are all null when no flight was detected (NO_FLIGHT). */
 interface Scored {
   id: string;
-  x: number;
-  f: number;
+  x: number | null;
+  f: number | null;
   /** Km of the XContest route. */
-  d: number;
+  d: number | null;
   r: XcRoute | null;
   ms: number;
   source: string;
 }
 
 function toScored(id: string, res: XcScoreResult, source: string): Scored {
+  if (!res.scores) return { id, x: null, f: null, d: null, r: null, ms: res.elapsedMs, source };
   const { score_xcontest: x, score_ffvl: f, distance_xcontest: d, route_xcontest: r } = res.scores;
   return { id, x, f, d, r, ms: res.elapsedMs, source };
 }
@@ -210,18 +216,22 @@ async function clearFlaggedScores(creds: Creds, dryRun: boolean): Promise<void> 
 
 // --- Writes -------------------------------------------------------------------------
 /** No league scores or route km in the thousands; anything outside this is a bug, not a flight. */
-const validScore = (n: number) => Number.isFinite(n) && n >= 0 && n < 100_000;
+const validScore = (n: number | null): n is number => n !== null && Number.isFinite(n) && n >= 0 && n < 100_000;
+const isNoFlight = (r: Scored) => r.x === null && r.f === null && r.d === null && r.r === null;
+const sqlNum = (n: number | null) => (n === null ? 'NULL' : n.toFixed(2));
 
 function chunkSql(rows: Scored[]): string {
   // Every inlined value is validated before it gets here (see `Writer.add`): the id
-  // against FLIGHT_ID_RE, the numbers as finite values printed by toFixed, the route
-  // against the XC_ROUTES codes.
+  // against FLIGHT_ID_RE, the numbers as finite values printed by toFixed (or all four
+  // NULL for a no-flight row), the route against the XC_ROUTES codes.
   const tuples = rows
-    .map((r) => `('${r.id}',${r.x.toFixed(2)},${r.f.toFixed(2)},${r.d.toFixed(2)},${r.r ? `'${r.r}'` : 'NULL'})`)
+    .map((r) => `('${r.id}',${sqlNum(r.x)},${sqlNum(r.f)},${sqlNum(r.d)},${r.r ? `'${r.r}'` : 'NULL'})`)
     .join(',');
   return (
     `WITH v(id, x, f, d, r) AS (VALUES ${tuples})\n` +
     'UPDATE flights SET score_xcontest = v.x, score_ffvl = v.f, distance_xcontest = v.d, route_xcontest = v.r,\n' +
+    `  suspicious = CASE WHEN v.x IS NULL THEN COALESCE(flights.suspicious, 0) | ${SUSPICIOUS.NO_FLIGHT}\n` +
+    '                    ELSE flights.suspicious END,\n' +
     '  speed_xcontest = CASE WHEN v.d IS NULL OR flights.duration_s <= 0 THEN NULL\n' +
     '                        ELSE ROUND(v.d / (flights.duration_s / 3600.0), 2) END\n' +
     'FROM v WHERE flights.id = v.id'
@@ -245,10 +255,8 @@ class Writer {
   add(r: Scored): void {
     if (
       !FLIGHT_ID_RE.test(r.id) ||
-      !validScore(r.x) ||
-      !validScore(r.f) ||
-      !validScore(r.d) ||
-      (r.r !== null && !isXcRoute(r.r))
+      (!isNoFlight(r) &&
+        (!validScore(r.x) || !validScore(r.f) || !validScore(r.d) || (r.r !== null && !isXcRoute(r.r))))
     ) {
       console.error(`  ✗ ${r.id}: invalid score ${r.x} / ${r.f} / ${r.d} km / ${r.r}, skipped`);
       this.rejected++;
@@ -289,11 +297,13 @@ class Writer {
 // --- Report -------------------------------------------------------------------------
 class Tally {
   solved = 0;
+  noFlight = 0;
   totalMs = 0;
   slowest: Scored[] = [];
 
   add(r: Scored): void {
     this.solved++;
+    if (isNoFlight(r)) this.noFlight++;
     this.totalMs += r.ms;
     this.slowest.push(r);
     this.slowest.sort((a, b) => b.ms - a.ms);
@@ -302,7 +312,7 @@ class Tally {
 
   print(): void {
     const avg = this.solved ? Math.round(this.totalMs / this.solved) : 0;
-    console.log(`  ${this.solved} solved, avg ${avg} ms.`);
+    console.log(`  ${this.solved} solved (${this.noFlight} with no flight, flagged NO_FLIGHT), avg ${avg} ms.`);
     for (const r of this.slowest) console.log(`    ${r.ms} ms  ${r.source}`);
   }
 }

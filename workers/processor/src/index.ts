@@ -80,6 +80,7 @@ function analyze(
     }
     const res = scoreIgc(bytes);
     if (!res) return UNPROCESSABLE;
+    if (!res.scores) return { suspicious: SUSPICIOUS.NO_FLIGHT, ...NOT_SCORED };
     return { suspicious: null, ...res.scores };
   } catch (e) {
     console.error(`${id}: could not analyze`, e);

@@ -15,6 +15,11 @@ export const SUSPICIOUS = {
   POSITION_JUMP: 64,
   /** The processor could not read or parse the stored file, so nothing could be checked. */
   UNPROCESSABLE: 128,
+  /**
+   * The scorer detected no flight in the track: a logger switched on and off on the
+   * ground. Set by workers/processor and the XC score backfill, not by `trackFlags`.
+   */
+  NO_FLIGHT: 256,
 } as const;
 
 export type SuspiciousReason = keyof typeof SUSPICIOUS;
@@ -116,6 +121,7 @@ export const SUSPICIOUS_LABELS: Record<SuspiciousReason, string> = {
   GROUND_TIME: 'The logger kept recording on the ground (parked or in a car), so the duration is unreliable',
   POSITION_JUMP: `The track jumps more than ${JUMP_M / 1000} km faster than any glider can fly (a GPS glitch), so positions and the XC score are unreliable`,
   UNPROCESSABLE: 'The stored file could not be read or parsed, so it could not be checked or scored',
+  NO_FLIGHT: 'No flight was detected in the track: the logger only recorded on the ground',
 };
 
 /** One fix, as `trackFlags` needs it. `timestamp` is in ms. */

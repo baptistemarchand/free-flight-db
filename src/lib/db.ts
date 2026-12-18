@@ -15,7 +15,7 @@ export interface Flight extends FlightMetadata {
   /** Km of the route behind score_xcontest (a triangle's perimeter minus its closing gap, as XContest shows it), same NULLs as the scores. */
   distance_xcontest: number | null;
   /** That route's type, an `XcRoute` code (src/lib/xc-route.ts). NULL like the scores, and
-   *  when no flight was detected in the track (distance 0). */
+   *  for a route name the scorer's ROUTE_CODES lacks. */
   route_xcontest: string | null;
   /** Km/h: distance_xcontest over duration_s (migration 0016), same NULLs as the scores. */
   speed_xcontest: number | null;
@@ -153,6 +153,26 @@ export async function getFlightCount(db: D1Database): Promise<number> {
   if (!row)
     throw new Error('meta.flight_count missing — apply migration 0004 (npx wrangler d1 migrations apply open-igc-db)');
   return row.value;
+}
+
+/** A row of the hidden /sus page. */
+export type SuspiciousFlight = Pick<
+  Flight,
+  'id' | 'flight_date' | 'pilot_name' | 'glider_type' | 'duration_s' | 'max_altitude' | 'suspicious'
+>;
+
+/**
+ * Every flagged flight, newest first. `suspicious IS NOT NULL` is the predicate of the
+ * partial index from migration 0006, so this reads only the flagged rows.
+ */
+export async function getSuspiciousFlights(db: D1Database): Promise<SuspiciousFlight[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, flight_date, pilot_name, glider_type, duration_s, max_altitude, suspicious
+       FROM flights WHERE suspicious IS NOT NULL ORDER BY flight_date DESC, id DESC`,
+    )
+    .all<SuspiciousFlight>();
+  return results;
 }
 
 export interface Stats {

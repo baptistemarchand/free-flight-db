@@ -22,7 +22,7 @@ export interface XcScores {
    * perimeter minus the closing gap, so that points = km × the route's multiplier.
    */
   distance_xcontest: number;
-  /** That route's type; null when no flight was detected, or for a name ROUTE_CODES lacks. */
+  /** That route's type; null for a name ROUTE_CODES lacks. */
   route_xcontest: XcRoute | null;
 }
 
@@ -77,13 +77,12 @@ export function initXcScore(module: WebAssembly.Module | BufferSource): void {
 }
 
 export interface XcScoreResult {
-  scores: XcScores;
+  /** Null when no flight was detected in the track: the caller flags it NO_FLIGHT. */
+  scores: XcScores | null;
   elapsedMs: number;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
-
-const NO_FLIGHT: XcScores = { score_xcontest: 0, score_ffvl: 0, distance_xcontest: 0, route_xcontest: null };
 
 /**
  * Score one IGC file under both rule sets. Returns null when rustigc can't read it.
@@ -91,8 +90,8 @@ const NO_FLIGHT: XcScores = { score_xcontest: 0, score_ffvl: 0, distance_xcontes
  * The window runs from the first detected takeoff to the last landing, not over the
  * longest detected flight alone: rustigc's detection sometimes cuts one real flight in
  * two or three, and scoring one piece loses most of the route. A track with no
- * detected flight scores 0 rather than failing, so it counts as done instead of being
- * retried on every run.
+ * detected flight gets `scores: null` rather than a failure, so it counts as done instead
+ * of being retried on every run.
  */
 export function scoreIgc(bytes: Uint8Array): XcScoreResult | null {
   if (!rules) throw new Error('initXcScore() must run before scoreIgc()');
@@ -105,7 +104,7 @@ export function scoreIgc(bytes: Uint8Array): XcScoreResult | null {
   }
   try {
     const flights = log.flights();
-    if (flights.length === 0) return { scores: NO_FLIGHT, elapsedMs: Date.now() - start };
+    if (flights.length === 0) return { scores: null, elapsedMs: Date.now() - start };
     const window = { start: flights[0].start, stop: flights[flights.length - 1].stop };
     const xc = log.score(rules.xcontest, window);
     const ffvl = log.score(rules.ffvl, window);

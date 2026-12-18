@@ -217,7 +217,8 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   upload, so neither the browser nor a client can set a bit. `/stats` and `/browse`
   exclude flagged flights (browse subtracts counts over the 0006 and 0009 partial
   indexes from the cached total, so it stays cheap), the flight page shows a banner, and
-  the API still lists them. For existing rows, the two kinds of bit are backfilled
+  the API still lists them. `/sus`, linked from nowhere, lists every flagged flight with
+  its reasons. For existing rows, the two kinds of bit are backfilled
   differently:
   - **Threshold bits** (`ALT_TOO_HIGH`, `TOO_LONG`) only need metadata. Changing a
     threshold needs a new SQL migration for existing rows (0006 and 0007 hardcode the
@@ -253,7 +254,10 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
     flights early. The guard is `MAX_SCORE_ATTEMPTS` in the processor (above).
   - **The window runs from the first detected takeoff to the last landing**, not over
     the longest detected flight: rustigc's detection sometimes cuts one flight in two or
-    three. A track with no detected flight stores 0.
+    three. A track with no detected flight gets the `NO_FLIGHT` bit and NULL scores
+    (migration 0019 flagged the rows stored as 0 before). The bit isn't in `TRACK_BITS`,
+    and a flagged flight is never a scoring target again, so a scorer upgrade that would
+    find a flight in it needs the bit cleared by hand.
   - `score_ffvl` uses rustigc's `cfd` preset written out without its 15-point minimum
     (`CFD_NO_MINIMUM`), so a short flight keeps its score. Compare it with the preset
     when upgrading the package.
