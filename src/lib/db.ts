@@ -159,20 +159,37 @@ export async function getFlightCount(db: D1Database): Promise<number> {
 export type SuspiciousFlight = Pick<
   Flight,
   'id' | 'flight_date' | 'pilot_name' | 'glider_type' | 'duration_s' | 'max_altitude' | 'suspicious'
->;
+> & {
+  /** Visitor reports (migration 0020), NULL when none. Kept out of `Flight`, so out of the API. */
+  suspicious_report_count: number | null;
+};
 
 /**
- * Every flagged flight, newest first. `suspicious IS NOT NULL` is the predicate of the
- * partial index from migration 0006, so this reads only the flagged rows.
+ * Every flagged or reported flight, newest first. Each half of the UNION is the predicate
+ * of a partial index (0006, 0020), so this reads only those rows: an `OR` could fall back
+ * to a full scan.
  */
 export async function getSuspiciousFlights(db: D1Database): Promise<SuspiciousFlight[]> {
+  const cols =
+    'id, flight_date, pilot_name, glider_type, duration_s, max_altitude, suspicious, suspicious_report_count';
   const { results } = await db
     .prepare(
-      `SELECT id, flight_date, pilot_name, glider_type, duration_s, max_altitude, suspicious
-       FROM flights WHERE suspicious IS NOT NULL ORDER BY flight_date DESC, id DESC`,
+      `SELECT ${cols} FROM flights WHERE suspicious IS NOT NULL
+       UNION
+       SELECT ${cols} FROM flights WHERE suspicious_report_count IS NOT NULL
+       ORDER BY flight_date DESC, id DESC`,
     )
     .all<SuspiciousFlight>();
   return results;
+}
+
+/** Count one visitor report against a flight. False when the id doesn't exist. */
+export async function reportSuspicious(db: D1Database, id: string): Promise<boolean> {
+  const res = await db
+    .prepare('UPDATE flights SET suspicious_report_count = COALESCE(suspicious_report_count, 0) + 1 WHERE id = ?')
+    .bind(id)
+    .run();
+  return res.meta.changes > 0;
 }
 
 export interface Stats {

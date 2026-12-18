@@ -232,6 +232,10 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   - Fixed limits alone missed real glitches by a hair (8,915 m, 14 h 45 m), which is
     why the track rules exist. A new rule should be checked against the whole corpus
     before shipping, not just the examples that motivated it.
+- **`suspicious_report_count` counts visitor reports** (migration 0020, the "Report it as
+  suspicious" button on the flight page). NULL until the first report. No auth, no dedup: a
+  hint listed on `/sus`, never a reason to hide a flight. It is deliberately not in `Flight`
+  / `FLIGHT_COLUMNS`, so the API doesn't expose it.
 - **XC scores (`score_xcontest`, `score_ffvl`, and the route distance) come from workers/processor** for new
   uploads, and from the offline backfill (`scripts/backfill-xc-score.ts`,
   `npm run backfill:xcscore`) for corpus-wide rescoring. The solver is `rustigc-wasm`, the

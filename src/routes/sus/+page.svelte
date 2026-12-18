@@ -12,8 +12,17 @@
     REASONS.map((k) => ({ k, n: data.flights.filter((f) => (f.suspicious ?? 0) & SUSPICIOUS[k]).length })),
   );
 
-  let only: SuspiciousReason | null = $state(null);
-  const shown = $derived(only ? data.flights.filter((f) => (f.suspicious ?? 0) & SUSPICIOUS[only!]) : data.flights);
+  const reported = $derived(data.flights.filter((f) => f.suspicious_report_count != null));
+
+  /** A reason bit, or 'REPORTED' for flights visitors reported, most reports first. */
+  let only: SuspiciousReason | 'REPORTED' | null = $state(null);
+  const shown = $derived(
+    only === 'REPORTED'
+      ? reported.toSorted((a, b) => b.suspicious_report_count! - a.suspicious_report_count!)
+      : only
+        ? data.flights.filter((f) => (f.suspicious ?? 0) & SUSPICIOUS[only as SuspiciousReason])
+        : data.flights,
+  );
 </script>
 
 <svelte:head>
@@ -23,7 +32,8 @@
 
 <h1 class="mb-2">Suspicious flights</h1>
 <p class="mb-4 text-sm text-gray-500">
-  {data.flights.length.toLocaleString('en')} flagged flights, hidden from /browse and /stats. Hover a reason for its meaning.
+  {data.flights.length.toLocaleString('en')} flagged or reported flights. Flagged ones are hidden from /browse and /stats;
+  a visitor report alone hides nothing. Hover a reason for its meaning.
 </p>
 
 <div class="mb-4 flex flex-wrap gap-2 text-sm">
@@ -40,6 +50,13 @@
       >
     {/if}
   {/each}
+  {#if reported.length > 0}
+    <button
+      class="rounded-full border px-3 py-1 {only === 'REPORTED' ? 'border-blue-600 bg-blue-50' : 'border-gray-300'}"
+      title="Reported by visitors from the flight page, most reports first"
+      onclick={() => (only = 'REPORTED')}>REPORTED {reported.length}</button
+    >
+  {/if}
 </div>
 
 {#if shown.length === 0}
@@ -55,6 +72,7 @@
           <th class="text-right!">Duration</th>
           <th class="text-right!">Max alt</th>
           <th>Reasons</th>
+          <th class="text-right!" title="Visitor reports">Reports</th>
           <th></th>
         </tr>
       </thead>
@@ -73,6 +91,7 @@
                 >
               {/each}
             </td>
+            <td class="text-right">{f.suspicious_report_count ?? ''}</td>
             <td><a href={`/flight/${f.id}`}>view</a></td>
           </tr>
         {/each}

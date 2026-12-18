@@ -1,7 +1,7 @@
-import { error } from '@sveltejs/kit';
+import { error, fail } from '@sveltejs/kit';
 import { dev } from '$app/environment';
-import type { PageServerLoad } from './$types';
-import { getFlight } from '$lib/db';
+import type { Actions, PageServerLoad } from './$types';
+import { getFlight, reportSuspicious } from '$lib/db';
 import { FLIGHT_ID_RE } from '$lib/flight-id';
 
 export const load: PageServerLoad = async ({ params, platform }) => {
@@ -23,4 +23,13 @@ export const load: PageServerLoad = async ({ params, platform }) => {
   // +page.svelte). The worker deliberately does NOT read/parse the .igc here — that
   // re-parse ran on every detail view and was the app's heaviest CPU cost.
   return { flight, downloadUrl };
+};
+
+export const actions: Actions = {
+  report: async ({ params, platform }) => {
+    if (!platform?.env) return fail(503, { error: 'Database unavailable.' });
+    if (!FLIGHT_ID_RE.test(params.id)) return fail(404, { error: 'Flight not found.' });
+    if (!(await reportSuspicious(platform.env.DB, params.id))) return fail(404, { error: 'Flight not found.' });
+    return { reported: true };
+  },
 };

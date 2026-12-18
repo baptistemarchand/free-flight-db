@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { enhance } from '$app/forms';
   import type { PageProps } from './$types';
   import { suspiciousReasons } from '$lib/suspicious';
   import { formatDuration, formatEpochDate, formatHour, formatScore, formatDistance, formatSpeed } from '$lib/format';
   import { formatRoute, routeClass } from '$lib/xc-route';
   import { groundProfile, TERRAIN_ATTRIBUTION_URL } from '$lib/terrain';
 
-  let { data }: PageProps = $props();
+  let { data, form }: PageProps = $props();
+  let reporting = $state(false);
   const f = $derived(data.flight);
   const reasons = $derived(suspiciousReasons(f.suspicious));
   // Processed flights only lack a score when they are suspicious, which the banner explains.
@@ -283,6 +285,30 @@
   >Download .igc</a
 >
 
-<p class="mt-5 text-sm text-gray-500">
+<!-- enhance keeps the page (and its map) in place; without JS the form still posts. -->
+<form
+  method="POST"
+  action="?/report"
+  class="mt-5 text-sm text-gray-500"
+  use:enhance={() => {
+    reporting = true;
+    return async ({ update }) => {
+      await update({ invalidateAll: false });
+      reporting = false;
+    };
+  }}
+>
+  {#if form?.reported}
+    <p role="status">Thanks, the flight has been reported.</p>
+  {:else}
+    Does this track look wrong?
+    <button class="text-blue-600 hover:underline disabled:opacity-50" disabled={reporting}
+      >Report it as suspicious</button
+    >.
+    {#if form?.error}<span class="text-red-600">{form.error}</span>{/if}
+  {/if}
+</form>
+
+<p class="mt-2 text-sm text-gray-500">
   Is this your flight? <a class="text-blue-600 hover:underline" href="/privacy#removal">Ask for its removal</a>.
 </p>
