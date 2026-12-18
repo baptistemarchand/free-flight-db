@@ -159,15 +159,9 @@
         attribution: '© OpenStreetMap contributors',
       }).addTo(map);
 
-      const line = L.polyline(track, { color: '#2563eb', weight: 3 }).addTo(map);
-      map.fitBounds(line.getBounds(), { padding: [20, 20] });
-
-      const dot = (color: string) => ({ radius: 5, color, fillColor: color, fillOpacity: 1, weight: 1 }) as const;
-      L.circleMarker(track[0], dot('#16a34a')).addTo(map); // takeoff
-      L.circleMarker(track[track.length - 1], dot('#dc2626')).addTo(map); // landing
-
       // The XContest route, as XContest draws it: legs between the turnpoints and, on a
       // circuit, thin lines from the entry and to the exit plus the closing gap between them.
+      // Added before the track, so the track is drawn over it.
       const route = data.route;
       if (route) {
         const pts = route.points;
@@ -179,13 +173,14 @@
           L.polyline([pts[pts.length - 2], pts[pts.length - 1]], closing).addTo(map);
           L.polyline([pts[pts.length - 1], pts[0]], { color: '#16a34a', weight: 2, interactive: false }).addTo(map);
         }
-        pts.forEach((p, i) => {
-          const name = i === 0 ? 'Route start' : i === pts.length - 1 ? 'Route end' : `Turnpoint ${i}`;
-          L.circleMarker(p, { radius: 4, color: '#78350f', fillColor: '#fff', fillOpacity: 1, weight: 2 })
-            .bindTooltip(name)
-            .addTo(map!);
-        });
       }
+
+      const line = L.polyline(track, { color: '#2563eb', weight: 3 }).addTo(map);
+      map.fitBounds(line.getBounds(), { padding: [20, 20] });
+
+      const dot = (color: string) => ({ radius: 5, color, fillColor: color, fillOpacity: 1, weight: 1 }) as const;
+      L.circleMarker(track[0], dot('#16a34a')).addTo(map); // takeoff
+      L.circleMarker(track[track.length - 1], dot('#dc2626')).addTo(map); // landing
     })();
 
     return () => map?.remove();
