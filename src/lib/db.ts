@@ -125,11 +125,19 @@ export function coarsenTimes<T extends Partial<Pick<Flight, 'uploaded_at' | 'pro
   return out;
 }
 
-export async function getFlight(db: D1Database, id: string): Promise<(Flight & GliderName) | null> {
+/**
+ * Route points of the XContest score (migration 0021), JSON for `parseRoutePoints`. Like
+ * `suspicious_report_count`, not in `Flight` / `FLIGHT_COLUMNS`: the API doesn't expose it.
+ */
+export interface FlightRoutePoints {
+  route_xcontest_points: string | null;
+}
+
+export async function getFlight(db: D1Database, id: string): Promise<(Flight & GliderName & FlightRoutePoints) | null> {
   const row = await db
     .prepare(`SELECT f.*, ${GLIDER_COLUMNS} FROM flights f ${GLIDER_JOIN} WHERE f.id = ?`)
     .bind(id)
-    .first<Flight & GliderName>();
+    .first<Flight & GliderName & FlightRoutePoints>();
   return row && coarsenTimes(row);
 }
 

@@ -10,8 +10,8 @@
  * Worker passes the WebAssembly.Module that wrangler compiles from the .wasm import, Node
  * passes the file's bytes. There is no budget: the solver runs to completion.
  */
-import { initSync, Log, Ruleset } from 'rustigc-wasm';
-import type { XcRoute } from '../../src/lib/xc-route.ts';
+import { initSync, Log, Ruleset, type Score } from 'rustigc-wasm';
+import { encodeRoutePoints, type XcRoute } from '../../src/lib/xc-route.ts';
 
 /** The processed XC columns of a flight. */
 export interface XcScores {
@@ -24,6 +24,8 @@ export interface XcScores {
   distance_xcontest: number;
   /** That route's type; null for a name ROUTE_CODES lacks. */
   route_xcontest: XcRoute | null;
+  /** That route's points as `encodeRoutePoints` stores them; null when no rule scored. */
+  route_xcontest_points: string | null;
 }
 
 /**
@@ -82,6 +84,19 @@ export interface XcScoreResult {
   elapsedMs: number;
 }
 
+/**
+ * Entry, turnpoints and exit of a solved route, as coordinates. rustigc's `export` draws
+ * the same thing as GeoJSON, but that also carries the file's headers (the pilot's name)
+ * and its own styling, and the page only needs the points.
+ */
+function routePoints(log: Log, s: Score): string | null {
+  const points = [s.entry, ...s.turnpoints, s.exit].map((i): [number, number] => {
+    const fix = log.fix(i);
+    return [fix.lat, fix.lon];
+  });
+  return encodeRoutePoints({ circuit: s.circuit, points });
+}
+
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
@@ -114,6 +129,7 @@ export function scoreIgc(bytes: Uint8Array): XcScoreResult | null {
       // distance_km already has the closing gap taken off, as XContest shows it.
       distance_xcontest: round2(Math.max(0, xc?.distance_km ?? 0)),
       route_xcontest: xc && Object.hasOwn(ROUTE_CODES, xc.description) ? ROUTE_CODES[xc.description] : null,
+      route_xcontest_points: xc ? routePoints(log, xc) : null,
     };
     return { scores, elapsedMs: Date.now() - start };
   } finally {

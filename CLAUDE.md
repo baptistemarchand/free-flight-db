@@ -278,6 +278,17 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
     together with them. The route is stored as our own codes (`src/lib/xc-route.ts`),
     mapped from rustigc's `xcontest` variant names in `ROUTE_CODES`; a name it lacks stores NULL,
     so check that map when upgrading the package.
+  - **`route_xcontest_points` (migration 0021) is the route drawn on the flight page's map**:
+    JSON `{circuit, points}`, the entry, turnpoints and exit of the same solve as
+    `[lat, lon]` (`encodeRoutePoints`/`parseRoutePoints` in `src/lib/xc-route.ts`). Same
+    lifecycle and NULLs as the distance, written with it. Coordinates rather than fix
+    indices, because the page's own B-record parser need not count fixes as rustigc does.
+    Don't store rustigc's GeoJSON (`Log.export`/`describe`) instead: its `metadata`
+    feature carries the file's headers, the pilot's name among them. Like
+    `suspicious_report_count` it is kept out of `Flight`/`FLIGHT_COLUMNS`, so the API
+    doesn't expose it. Rows scored before 0021 are filled once by
+    `backfill-xc-score.ts --missing-points`, which reads every non-suspicious row (no
+    index on the column), so it isn't for periodic runs.
   - **`speed_xcontest` (migration 0016) is stored only so `/browse` can sort by it** with an
     index: km/h = `distance_xcontest / (duration_s / 3600)`, climbs included, so it is the
     average over the whole flight and not the speed along the route. It is computed _in SQL_

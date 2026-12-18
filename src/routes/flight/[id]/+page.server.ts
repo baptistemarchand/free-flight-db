@@ -3,13 +3,15 @@ import { dev } from '$app/environment';
 import type { Actions, PageServerLoad } from './$types';
 import { getFlight, reportSuspicious } from '$lib/db';
 import { FLIGHT_ID_RE } from '$lib/flight-id';
+import { parseRoutePoints } from '$lib/xc-route';
 
 export const load: PageServerLoad = async ({ params, platform }) => {
   if (!platform?.env) throw error(503, 'Database unavailable');
   if (!FLIGHT_ID_RE.test(params.id)) throw error(404, 'Not found');
 
-  const flight = await getFlight(platform.env.DB, params.id);
-  if (!flight) throw error(404, 'Flight not found');
+  const row = await getFlight(platform.env.DB, params.id);
+  if (!row) throw error(404, 'Flight not found');
+  const { route_xcontest_points, ...flight } = row;
 
   // In production, link straight to the R2 public domain (no Worker cost). In dev the
   // file lives only in local Miniflare R2 (not the cloud bucket the public URL points
@@ -22,7 +24,7 @@ export const load: PageServerLoad = async ({ params, platform }) => {
   // The map track is fetched from `downloadUrl` and parsed in the browser (see
   // +page.svelte). The worker deliberately does NOT read/parse the .igc here — that
   // re-parse ran on every detail view and was the app's heaviest CPU cost.
-  return { flight, downloadUrl };
+  return { flight, downloadUrl, route: parseRoutePoints(route_xcontest_points) };
 };
 
 export const actions: Actions = {

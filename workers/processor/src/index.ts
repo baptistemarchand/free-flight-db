@@ -1,7 +1,7 @@
 /**
  * Processor Worker: consumes the flight-processing queue that every upload feeds
  * (src/lib/upload.ts). For each flight it reads the stored file, computes the full
- * `suspicious` bitmask and, for clean flights, the XC scores and route distance, links the glider (migration
+ * `suspicious` bitmask and, for clean flights, the XC scores, route distance and route points, links the glider (migration
  * 0010), then sets `processed_at`.
  * Until then the flight is hidden from /browse and left out of /stats.
  *
@@ -54,9 +54,16 @@ interface Outcome {
   score_ffvl: number | null;
   distance_xcontest: number | null;
   route_xcontest: string | null;
+  route_xcontest_points: string | null;
 }
 
-const NOT_SCORED = { score_xcontest: null, score_ffvl: null, distance_xcontest: null, route_xcontest: null };
+const NOT_SCORED = {
+  score_xcontest: null,
+  score_ffvl: null,
+  distance_xcontest: null,
+  route_xcontest: null,
+  route_xcontest_points: null,
+};
 const UNPROCESSABLE: Outcome = { suspicious: SUSPICIOUS.UNPROCESSABLE, ...NOT_SCORED };
 
 /**
@@ -126,7 +133,7 @@ async function processFlight(env: Env, id: string, attempt: number): Promise<voi
     env.DB.prepare(
       `UPDATE flights SET suspicious = ?1, score_xcontest = ?2, score_ffvl = ?3, processed_at = ?4,
          glider_alias_id = (SELECT id FROM glider_aliases WHERE brand_key = ?5 AND model_key = ?6),
-         distance_xcontest = ?8, route_xcontest = ?9,
+         distance_xcontest = ?8, route_xcontest = ?9, route_xcontest_points = ?10,
          speed_xcontest = CASE WHEN ?8 IS NULL OR duration_s <= 0 THEN NULL
                                ELSE ROUND(?8 / (duration_s / 3600.0), 2) END
        WHERE id = ?7`,
@@ -140,6 +147,7 @@ async function processFlight(env: Env, id: string, attempt: number): Promise<voi
       id,
       outcome.distance_xcontest,
       outcome.route_xcontest,
+      outcome.route_xcontest_points,
     ),
   ]);
 }

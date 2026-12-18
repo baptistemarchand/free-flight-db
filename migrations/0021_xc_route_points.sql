@@ -1,0 +1,13 @@
+-- Points of the route behind score_xcontest, for the flight page's map: JSON
+-- `{"circuit":bool,"points":[[lat,lon],…]}`, the points being the route's entry, its
+-- turnpoints and its exit, in flight order (src/lib/xc-route.ts). From the same solve as
+-- the score, at no extra CPU, and written together with it by workers/processor and
+-- scripts/backfill-xc-score.ts: same lifecycle and NULLs as distance_xcontest.
+--
+-- Coordinates, not fix indices: the browser's own B-record parser need not count fixes
+-- the way the solver does. Not GeoJSON either: the solver's carries the file's headers,
+-- the pilot's name among them, and styling that belongs to the page.
+--
+-- Not in FLIGHT_COLUMNS, so the API doesn't expose it. Existing rows are filled by
+-- `backfill-xc-score.ts --missing-points`.
+ALTER TABLE flights ADD COLUMN route_xcontest_points TEXT;

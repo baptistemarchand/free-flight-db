@@ -1,6 +1,6 @@
 /**
- * Fill `score_xcontest` / `score_ffvl` (migration 0008) and `distance_xcontest` /
- * `route_xcontest` (migration 0015) with rustigc, for corpus-wide (re)scoring.
+ * Fill `score_xcontest` / `score_ffvl` (migration 0008), `distance_xcontest` /
+ * `route_xcontest` (migration 0015) and `route_xcontest_points` (migration 0021) with rustigc, for corpus-wide (re)scoring.
  * New uploads get them from workers/processor; this is for existing rows and rule changes.
  *
  * Same shape as backfill-suspicious.ts / backfill-takeoff-time.ts, which explain the
@@ -26,6 +26,10 @@
  *  - A track with no detected flight is flagged NO_FLIGHT (src/lib/suspicious.ts) and
  *    keeps NULL scores, as the processor does. It is then suspicious, so no later run
  *    targets it again, even after a scorer upgrade: clear the bit by hand for that.
+ *  - `--missing-points` targets the scored flights that have no route points instead: the
+ *    rows scored before migration 0021. It reads every non-suspicious row once (there is no
+ *    index on the column), so it is for that one pass, not for periodic runs. Resume is
+ *    re-running, like the default mode.
  *  - `<dir>` is optional. Without it every target is fetched from R2, which is what a
  *    periodic run wants (the new flights are not in the local corpus anyway).
  *
@@ -33,7 +37,7 @@
  *
  * Usage:
  *   npx tsx scripts/backfill-xc-score.ts [<dir>] [--recursive] [--workers=N]
- *       [--concurrency=8] [--max-files=N] [--rescore] [--dry-run]
+ *       [--concurrency=8] [--max-files=N] [--rescore | --missing-points] [--dry-run]
  *
  * Auth (env or a gitignored scripts/import.env):
  *   CLOUDFLARE_API_TOKEN   token with D1:Edit + Workers R2 Storage:Read
@@ -46,7 +50,7 @@ import { gunzipSync } from 'node:zlib';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { FLIGHT_ID_RE } from '../src/lib/flight-id.ts';
 import { SUSPICIOUS } from '../src/lib/suspicious.ts';
-import { isXcRoute, type XcRoute } from '../src/lib/xc-route.ts';
+import { isXcRoute, parseRoutePoints, type XcRoute } from '../src/lib/xc-route.ts';
 import { D1_DATABASE_ID, R2_BUCKET, loadEnvFile, d1Query, d1Exec, r2Get, runPool, type Creds } from './lib/cf-api.ts';
 import { findIgcFiles, trackHash } from './lib/local-igc.ts';
 import { initXcScore, scoreIgc, type XcScoreResult } from './lib/xcscore.ts';
@@ -54,8 +58,8 @@ import { initXcScore, scoreIgc, type XcScoreResult } from './lib/xcscore.ts';
 initXcScore(readFileSync(createRequire(import.meta.url).resolve('rustigc-wasm/rustigc_wasm_bg.wasm')));
 
 const D1_PAGE_SIZE = 10_000;
-/** ~100 bytes of SQL per row, so 500 rows stay far under D1's 100 KB statement limit. */
-const CHUNK_ROWS = 500;
+/** ~250 bytes of SQL per row with the route points, so 250 rows stay under D1's 100 KB statement limit. */
+const CHUNK_ROWS = 250;
 const MAX_CONSECUTIVE_FAILURES = 3;
 /** Solving is slow, so workers report often enough for progress and incremental writes. */
 const WORKER_FLUSH_MS = 5_000;
@@ -68,14 +72,16 @@ interface Scored {
   /** Km of the XContest route. */
   d: number | null;
   r: XcRoute | null;
+  /** Route points, as `encodeRoutePoints` stores them. */
+  p: string | null;
   ms: number;
   source: string;
 }
 
 function toScored(id: string, res: XcScoreResult, source: string): Scored {
-  if (!res.scores) return { id, x: null, f: null, d: null, r: null, ms: res.elapsedMs, source };
+  if (!res.scores) return { id, x: null, f: null, d: null, r: null, p: null, ms: res.elapsedMs, source };
   const { score_xcontest: x, score_ffvl: f, distance_xcontest: d, route_xcontest: r } = res.scores;
-  return { id, x, f, d, r, ms: res.elapsedMs, source };
+  return { id, x, f, d, r, p: res.scores.route_xcontest_points, ms: res.elapsedMs, source };
 }
 
 // --- Worker: hash a shard of the local corpus, solve the target files ---------------
@@ -131,12 +137,13 @@ interface Args {
   concurrency: number;
   maxFiles: number | null;
   rescore: boolean;
+  missingPoints: boolean;
   dryRun: boolean;
 }
 
 const usage = () =>
   'Usage: npx tsx scripts/backfill-xc-score.ts [<dir>] [--recursive] [--workers=N]\n' +
-  '       [--concurrency=8] [--max-files=N] [--rescore] [--dry-run]';
+  '       [--concurrency=8] [--max-files=N] [--rescore | --missing-points] [--dry-run]';
 
 function fail(msg: string): never {
   console.error(`Error: ${msg}`);
@@ -151,12 +158,14 @@ function parseArgs(argv: string[]): Args {
     concurrency: 8,
     maxFiles: null,
     rescore: false,
+    missingPoints: false,
     dryRun: false,
   };
   for (const a of argv) {
     if (a === '--recursive') args.recursive = true;
     else if (a === '--dry-run') args.dryRun = true;
     else if (a === '--rescore') args.rescore = true;
+    else if (a === '--missing-points') args.missingPoints = true;
     else if (a.startsWith('--workers=')) args.workers = Math.max(1, Number(a.slice(10)) || 1);
     else if (a.startsWith('--concurrency=')) args.concurrency = Math.max(1, Number(a.slice(14)) || 8);
     else if (a.startsWith('--max-files=')) args.maxFiles = Math.max(0, Number(a.slice(12)) || 0);
@@ -164,15 +173,24 @@ function parseArgs(argv: string[]): Args {
     else positional.push(a);
   }
   if (positional.length > 1) fail('Expected at most one <dir> argument.\n' + usage());
+  if (args.rescore && args.missingPoints) fail('--rescore and --missing-points exclude each other.');
   return { dir: positional[0] ?? null, ...args };
 }
 
 // --- Target set ---------------------------------------------------------------------
 /** Keyset paging, not OFFSET: OFFSET re-walks every skipped row on each page. */
 /** id → track_hash. */
-async function fetchTargets(creds: Creds, rescore: boolean): Promise<Map<string, string | null>> {
+type TargetMode = 'unscored' | 'rescore' | 'missing-points';
+
+const TARGET_WHERE: Record<TargetMode, string> = {
+  unscored: 'distance_xcontest IS NULL AND ',
+  rescore: '',
+  'missing-points': 'distance_xcontest IS NOT NULL AND route_xcontest_points IS NULL AND ',
+};
+
+async function fetchTargets(creds: Creds, mode: TargetMode): Promise<Map<string, string | null>> {
   const targets = new Map<string, string | null>();
-  const where = `suspicious IS NULL AND ${rescore ? '' : 'distance_xcontest IS NULL AND '}id > ?`;
+  const where = `suspicious IS NULL AND ${TARGET_WHERE[mode]}id > ?`;
   for (let after = ''; ;) {
     const page = await d1Query<{ id: string; track_hash: string | null }>(
       creds,
@@ -208,7 +226,7 @@ async function clearFlaggedScores(creds: Creds, dryRun: boolean): Promise<void> 
     creds,
     D1_DATABASE_ID,
     `UPDATE flights SET score_xcontest = NULL, score_ffvl = NULL, distance_xcontest = NULL, route_xcontest = NULL,
-            speed_xcontest = NULL
+            route_xcontest_points = NULL, speed_xcontest = NULL
      WHERE ${FLAGGED_SCORED}`,
   );
   console.log(`Cleared the scores of ${meta.changes ?? 0} flagged flight(s).`);
@@ -217,19 +235,30 @@ async function clearFlaggedScores(creds: Creds, dryRun: boolean): Promise<void> 
 // --- Writes -------------------------------------------------------------------------
 /** No league scores or route km in the thousands; anything outside this is a bug, not a flight. */
 const validScore = (n: number | null): n is number => n !== null && Number.isFinite(n) && n >= 0 && n < 100_000;
-const isNoFlight = (r: Scored) => r.x === null && r.f === null && r.d === null && r.r === null;
+const isNoFlight = (r: Scored) => r.x === null && r.f === null && r.d === null && r.r === null && r.p === null;
+/**
+ * Route points are inlined as a SQL literal: they must parse to the expected shape and
+ * hold no character beyond what `encodeRoutePoints` writes (no quote among them).
+ */
+const validPoints = (p: string | null) =>
+  p === null || (/^[-0-9.,[\]{}":a-z]+$/.test(p) && parseRoutePoints(p) !== null);
 const sqlNum = (n: number | null) => (n === null ? 'NULL' : n.toFixed(2));
 
 function chunkSql(rows: Scored[]): string {
   // Every inlined value is validated before it gets here (see `Writer.add`): the id
   // against FLIGHT_ID_RE, the numbers as finite values printed by toFixed (or all four
-  // NULL for a no-flight row), the route against the XC_ROUTES codes.
+  // NULL for a no-flight row), the route against the XC_ROUTES codes, the points by
+  // `validPoints`.
   const tuples = rows
-    .map((r) => `('${r.id}',${sqlNum(r.x)},${sqlNum(r.f)},${sqlNum(r.d)},${r.r ? `'${r.r}'` : 'NULL'})`)
+    .map(
+      (r) =>
+        `('${r.id}',${sqlNum(r.x)},${sqlNum(r.f)},${sqlNum(r.d)},${r.r ? `'${r.r}'` : 'NULL'},${r.p ? `'${r.p}'` : 'NULL'})`,
+    )
     .join(',');
   return (
-    `WITH v(id, x, f, d, r) AS (VALUES ${tuples})\n` +
+    `WITH v(id, x, f, d, r, p) AS (VALUES ${tuples})\n` +
     'UPDATE flights SET score_xcontest = v.x, score_ffvl = v.f, distance_xcontest = v.d, route_xcontest = v.r,\n' +
+    '  route_xcontest_points = v.p,\n' +
     `  suspicious = CASE WHEN v.x IS NULL THEN COALESCE(flights.suspicious, 0) | ${SUSPICIOUS.NO_FLIGHT}\n` +
     '                    ELSE flights.suspicious END,\n' +
     '  speed_xcontest = CASE WHEN v.d IS NULL OR flights.duration_s <= 0 THEN NULL\n' +
@@ -256,9 +285,13 @@ class Writer {
     if (
       !FLIGHT_ID_RE.test(r.id) ||
       (!isNoFlight(r) &&
-        (!validScore(r.x) || !validScore(r.f) || !validScore(r.d) || (r.r !== null && !isXcRoute(r.r))))
+        (!validScore(r.x) ||
+          !validScore(r.f) ||
+          !validScore(r.d) ||
+          (r.r !== null && !isXcRoute(r.r)) ||
+          !validPoints(r.p)))
     ) {
-      console.error(`  ✗ ${r.id}: invalid score ${r.x} / ${r.f} / ${r.d} km / ${r.r}, skipped`);
+      console.error(`  ✗ ${r.id}: invalid score ${r.x} / ${r.f} / ${r.d} km / ${r.r} / ${r.p}, skipped`);
       this.rejected++;
       return;
     }
@@ -364,10 +397,15 @@ async function main() {
 
   await clearFlaggedScores(creds, args.dryRun);
 
+  const mode: TargetMode = args.rescore ? 'rescore' : args.missingPoints ? 'missing-points' : 'unscored';
   console.log(
-    args.rescore ? 'Fetching every non-suspicious flight id…' : 'Fetching unscored, non-suspicious flight ids…',
+    {
+      rescore: 'Fetching every non-suspicious flight id…',
+      'missing-points': 'Fetching scored flight ids with no route points…',
+      unscored: 'Fetching unscored, non-suspicious flight ids…',
+    }[mode],
   );
-  const targets = await fetchTargets(creds, args.rescore);
+  const targets = await fetchTargets(creds, mode);
   console.log(`${targets.size} flight(s) to score.`);
   if (targets.size === 0) return;
 
