@@ -59,7 +59,7 @@
 <ul class="my-4 max-w-prose list-disc pl-5 leading-relaxed">
   <li>
     <strong>Flights, public.</strong> The IGC file (GPS track, date and time, glider and instrument models) and what we compute
-    from it: takeoff and landing, duration, altitude, scores and upload day.
+    from it: takeoff and landing, the 1 km squares the track crosses, duration, altitude, scores and upload day.
   </li>
   <li>
     <strong>Pilot names, public only if you ask.</strong> Flights are anonymized unless the uploader ticks the box to

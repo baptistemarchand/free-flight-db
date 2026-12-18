@@ -21,7 +21,7 @@ Internal record behind the public [privacy page](../src/routes/privacy/+page.sve
 - **Tracks: legitimate interest.**
   - Interest: an open dataset for research and for the sport.
   - Necessity: the track and its times are the dataset. Names, serial numbers and comments aren't needed, so they are removed.
-  - Balance: a track can reveal a home landing field or habits (the browse page can list the flights that take off or land near a point), and can be matched with flights published elsewhere under a name. What weighs the other way: pilots provide the files themselves, removal is unconditional, names are off by default.
+  - Balance: a track can reveal a home landing field or habits (the browse page can list the flights that take off or land near a point, or pass through a 1 km square), and can be matched with flights published elsewhere under a name. What weighs the other way: pilots provide the files themselves, removal is unconditional, names are off by default.
 - A stored "anonymous" flight is **pseudonymous**, not anonymous in the GDPR sense. It stays personal data: never write otherwise on the site.
 
 ## Measures
@@ -33,7 +33,7 @@ Internal record behind the public [privacy page](../src/routes/privacy/+page.sve
 
 ## Removal requests
 
-Pilots email privacy@free-flight-db.org with the links of their flights. Answer within one month. A flight can be in five places: its D1 row, its `history` rows (`DELETE FROM history WHERE json_extract(data, '$.flight_id') = ?`), its file in R2, the zips online, `.dump/`.
+Pilots email privacy@free-flight-db.org with the links of their flights. Answer within one month. A flight can be in six places: its D1 row, its `history` rows (`DELETE FROM history WHERE json_extract(data, '$.flight_id') = ?`), its 1 km squares in `flight_cells` (`npm run backfill:cells -- --forget <id>`, before the file goes, since it reads it), its file in R2, the zips online, `.dump/`.
 
 ## Data breach
 

@@ -1,5 +1,6 @@
 import type { D1Database } from '@cloudflare/workers-types';
-import type { AreaFilter, AreaMode } from './area';
+import type { AreaFilter, CircleMode } from './area';
+import { cellOf } from './grid';
 import type { FlightMetadata } from './igc';
 
 /** A full flight row as stored in D1. */
@@ -471,7 +472,7 @@ export type SortKey = keyof typeof SORT_COLUMNS;
 const AREA_COLUMNS = {
   takeoff: { lat: 'takeoff_lat', lon: 'takeoff_lon', index: 'idx_flights_takeoff_pos' },
   landing: { lat: 'landing_lat', lon: 'landing_lon', index: 'idx_flights_landing_pos' },
-} as const satisfies Record<AreaMode, { lat: string; lon: string; index: string }>;
+} as const satisfies Record<CircleMode, { lat: string; lon: string; index: string }>;
 
 /** Metres per degree of latitude, on a sphere of the mean Earth radius. */
 const M_PER_DEG = 111_195;
@@ -527,7 +528,15 @@ export async function searchFlights(db: D1Database, p: SearchParams): Promise<Se
   // error is a few metres, and it needs no trigonometry in SQL. The antimeridian isn't handled:
   // a circle that crosses it loses the part on the other side.
   let fromSql = 'flights f';
-  if (p.area) {
+  if (p.area?.mode === 'through') {
+    // One grid square, one seek on flight_cells' primary key (migration 0023). CROSS JOIN pins
+    // the join order, as INDEXED BY does for the circles: SQLite never reorders it, so the
+    // squares come first and each flight is then read by its primary key. The other order
+    // would walk flights hunting for rows in the square.
+    where.push('c.cell = ?');
+    args.push(cellOf(p.area.lat, p.area.lon));
+    fromSql = 'flight_cells c CROSS JOIN flights f ON f.id = c.flight_id';
+  } else if (p.area) {
     const { lat, lon, radiusKm } = p.area;
     const col = AREA_COLUMNS[p.area.mode];
     const radiusM = radiusKm * 1000;

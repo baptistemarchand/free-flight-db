@@ -347,15 +347,34 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   full read, versus 0 ms matched. Cost: same-date flights come back in a different order
   than before, including from the public API — still newest-first and still total/stable.
 
-- **The `/browse` area filter tests the stored takeoff or landing point only** (`src/lib/area.ts`,
-  `area`/`lat`/`lon`/`r` in the URL). Migration 0018 indexes `(takeoff_lat, takeoff_lon)` and
+- **The `/browse` area filter tests the stored takeoff or landing point against a circle, or
+  the grid square that holds a point** (`src/lib/area.ts`, `area`/`lat`/`lon`/`r` in the URL;
+  `area=through` takes no `r`). Migration 0018 indexes `(takeoff_lat, takeoff_lon)` and
   `(landing_lat, landing_lon)`; `searchFlights` names them with **`INDEXED BY`**, so the
   planner can't walk a sort index hunting for 50 matches (a full read in an area with few
   flights). A search reads the circle's whole latitude band, every longitude, hence the
   50 km radius cap. The distance is equirectangular with `cos(lat)` computed on the Worker:
-  no trigonometry in SQL, metres of error at that radius. "Passes through" is not
-  supported: it needs per-flight track data in D1 (e.g. a grid of the ~1 km cells each
-  flight crosses), which is a separate piece of work.
+  no trigonometry in SQL, metres of error at that radius.
+  - **"Passes through" searches one 1 km square of a fixed grid** (`src/lib/grid.ts`), the
+    one that holds the picked point, so the square searched is exactly a stored one: no
+    blur at its edge. `flight_cells(cell, flight_id)` (migration 0023, `WITHOUT ROWID`, one
+    B-tree) holds the squares of each track's **fixes**, not of the segments between them
+    (fixes are seconds apart; segments would add ~0.1 % of squares and let a GPS glitch
+    paint a line across the map). `flights.cell_count` is NULL until they are written.
+  - Only workers/processor (with the other processed columns) and
+    `scripts/backfill-cells.ts` (`npm run backfill:cells`, for rows processed before 0023)
+    write them, from the stored file, which never changes. Flagged flights get squares
+    too; the search's join to `flights` hides them like everywhere else.
+  - `searchFlights` uses `flight_cells c CROSS JOIN flights f`: `CROSS JOIN` pins the join
+    order in SQLite, as `INDEXED BY` does for the circles. The search reads every flight
+    that crosses the square, then sorts them, so its cost is that square's traffic.
+  - **Changing the grid (`CELL_KM`, the offsets or the formula) means rebuilding the
+    table**: empty it, set `cell_count` to NULL, re-run the backfill.
+  - **No foreign key**: `ON DELETE CASCADE` would need a second index on `flight_id`,
+    doubling the table. Squares of a deleted flight are invisible (the join finds no
+    flight) but stay. A removal request deletes them with
+    `backfill:cells -- --forget <id>`, which recomputes them from the file: **run it before
+    deleting the file**. `DELETE … WHERE flight_id = ?` alone would scan the whole table.
 
 - **Uploads are rejected** for: >5 MB, unparseable, <5 valid fixes, bad date,
   out-of-range coords, or an id already in D1. `ingestIgc`/`extractMetadata` never throw on bad input — they

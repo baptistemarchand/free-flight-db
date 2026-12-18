@@ -19,6 +19,7 @@
     "backfill:takeoff": "tsx scripts/backfill-takeoff-time.ts",
     "backfill:suspicious": "tsx scripts/backfill-suspicious.ts",
     "backfill:xcscore": "tsx scripts/backfill-xc-score.ts",
+    "backfill:cells": "tsx scripts/backfill-cells.ts",
     "dump:build": "tsx scripts/dump.ts build",
     "dump:publish": "tsx scripts/dump.ts publish",
     "gliders:local": "tsx scripts/gliders.ts --local",

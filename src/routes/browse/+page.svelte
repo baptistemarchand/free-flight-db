@@ -2,6 +2,7 @@
   import { goto } from '$app/navigation';
   import AreaPicker from '$lib/AreaPicker.svelte';
   import { areaParams, DEFAULT_RADIUS_KM, type AreaMode } from '$lib/area';
+  import { CELL_KM } from '$lib/grid';
   import { formatDistance, formatDuration, formatScore, formatSpeed } from '$lib/format';
   import type { SortKey } from '$lib/db';
   import { formatRoute, routeClass } from '$lib/xc-route';
@@ -18,7 +19,9 @@
   let areaMode: AreaMode = $state(data.filters.area?.mode ?? 'takeoff');
   let areaLat = $state(data.filters.area?.lat.toFixed(5) ?? '');
   let areaLon = $state(data.filters.area?.lon.toFixed(5) ?? '');
-  let areaRadius: number | null = $state(data.filters.area?.radiusKm ?? DEFAULT_RADIUS_KM);
+  let areaRadius: number | null = $state(
+    data.filters.area && data.filters.area.mode !== 'through' ? data.filters.area.radiusKm : DEFAULT_RADIUS_KM,
+  );
   let areaOpen = $state(data.filters.area != null);
 
   const hasFilter = $derived(
@@ -32,8 +35,10 @@
   const areaSummary = $derived.by(() => {
     const a = data.filters.area;
     if (!a) return null;
+    const at = `${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}`;
+    if (a.mode === 'through') return `Passing through the ${CELL_KM} km square at ${at}`;
     const what = a.mode === 'takeoff' ? 'Taking off' : 'Landing';
-    return `${what} within ${a.radiusKm} km of ${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}`;
+    return `${what} within ${a.radiusKm} km of ${at}`;
   });
 
   function clearFilters() {

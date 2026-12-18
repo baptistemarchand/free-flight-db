@@ -2,7 +2,7 @@
  * Processor Worker: consumes the flight-processing queue that every upload feeds
  * (src/lib/upload.ts). For each flight it reads the stored file, computes the full
  * `suspicious` bitmask and, for clean flights, the XC scores, route distance and route points, links the glider (migration
- * 0010), then sets `processed_at`.
+ * 0010), stores the grid squares the track crosses (migration 0023), then sets `processed_at`.
  * Until then the flight is hidden from /browse and left out of /stats.
  *
  * `processed_at IS NULL` is the source of truth, not the queue: a send can fail after
@@ -12,6 +12,7 @@
 import IGCParser from 'igc-parser';
 import { FLIGHT_ID_RE } from '../../../src/lib/flight-id.ts';
 import { gliderKey, resolveGliderSql } from '../../../src/lib/glider.ts';
+import { trackCells } from '../../../src/lib/grid.ts';
 import { gunzipCapped, isGzip } from '../../../src/lib/gzip.ts';
 import { SUSPICIOUS, suspiciousFlags, trackFixes, trackFlags } from '../../../src/lib/suspicious.ts';
 import { initXcScore, scoreIgc } from '../../../scripts/lib/xcscore.ts';
@@ -55,6 +56,9 @@ interface Outcome {
   distance_xcontest: number | null;
   route_xcontest: string | null;
   route_xcontest_points: string | null;
+  /** Grid squares of the fixes (src/lib/grid.ts), null when the file can't be read. Kept for
+   *  flagged flights too: they depend on the file alone, and the search hides flagged flights. */
+  cells: number[] | null;
 }
 
 const NOT_SCORED = {
@@ -64,7 +68,7 @@ const NOT_SCORED = {
   route_xcontest: null,
   route_xcontest_points: null,
 };
-const UNPROCESSABLE: Outcome = { suspicious: SUSPICIOUS.UNPROCESSABLE, ...NOT_SCORED };
+const UNPROCESSABLE: Outcome = { suspicious: SUSPICIOUS.UNPROCESSABLE, ...NOT_SCORED, cells: null };
 
 /**
  * Glitch checks, then scores for clean flights only: a glitchy track gives a
@@ -79,16 +83,18 @@ function analyze(
 ): Outcome {
   try {
     const parsed = IGCParser.parse(new TextDecoder().decode(bytes), { lenient: true });
-    const suspicious = suspiciousFlags({ ...row, suspicious: trackFlags(trackFixes(parsed)) });
-    if (suspicious != null) return { suspicious, ...NOT_SCORED };
+    const fixes = trackFixes(parsed);
+    const cells = trackCells(fixes);
+    const suspicious = suspiciousFlags({ ...row, suspicious: trackFlags(fixes) });
+    if (suspicious != null) return { suspicious, ...NOT_SCORED, cells };
     if (attempt > MAX_SCORE_ATTEMPTS) {
       console.error(`${id}: not scored, attempt ${attempt} (earlier ones likely hit cpu_ms)`);
-      return UNPROCESSABLE;
+      return { ...UNPROCESSABLE, cells };
     }
     const res = scoreIgc(bytes);
-    if (!res) return UNPROCESSABLE;
-    if (!res.scores) return { suspicious: SUSPICIOUS.NO_FLIGHT, ...NOT_SCORED };
-    return { suspicious: null, ...res.scores };
+    if (!res) return { ...UNPROCESSABLE, cells };
+    if (!res.scores) return { suspicious: SUSPICIOUS.NO_FLIGHT, ...NOT_SCORED, cells };
+    return { suspicious: null, ...res.scores, cells };
   } catch (e) {
     console.error(`${id}: could not analyze`, e);
     return UNPROCESSABLE;
@@ -130,10 +136,19 @@ async function processFlight(env: Env, id: string, attempt: number): Promise<voi
           ).bind(brand, model),
         ]
       : []),
+    // json_each takes the squares as one parameter, so a track's count never meets the bound
+    // parameter limit. OR IGNORE: a redelivered message writes the same rows again.
+    ...(outcome.cells?.length
+      ? [
+          env.DB.prepare(
+            'INSERT OR IGNORE INTO flight_cells (cell, flight_id) SELECT value, ?1 FROM json_each(?2)',
+          ).bind(id, JSON.stringify(outcome.cells)),
+        ]
+      : []),
     env.DB.prepare(
       `UPDATE flights SET suspicious = ?1, score_xcontest = ?2, score_ffvl = ?3, processed_at = ?4,
          glider_alias_id = (SELECT id FROM glider_aliases WHERE brand_key = ?5 AND model_key = ?6),
-         distance_xcontest = ?8, route_xcontest = ?9, route_xcontest_points = ?10,
+         distance_xcontest = ?8, route_xcontest = ?9, route_xcontest_points = ?10, cell_count = ?11,
          speed_xcontest = CASE WHEN ?8 IS NULL OR duration_s <= 0 THEN NULL
                                ELSE ROUND(?8 / (duration_s / 3600.0), 2) END
        WHERE id = ?7`,
@@ -148,6 +163,7 @@ async function processFlight(env: Env, id: string, attempt: number): Promise<voi
       outcome.distance_xcontest,
       outcome.route_xcontest,
       outcome.route_xcontest_points,
+      outcome.cells?.length ?? null,
     ),
   ]);
 }

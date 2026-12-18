@@ -98,8 +98,8 @@ printf '%s\n' "$ids" | grep . \
         || echo "  warn: could not delete {}.igc" >&2
     '
 
-echo "Clearing D1 table 'flights'..."
-$WRANGLER d1 execute "$DB" $SCOPE --command "DELETE FROM flights;" >/dev/null
+echo "Clearing D1 tables 'flight_cells' and 'flights'..."
+$WRANGLER d1 execute "$DB" $SCOPE --command "DELETE FROM flight_cells; DELETE FROM flights;" >/dev/null
 
 remaining=$(d1_json "SELECT COUNT(*) AS n FROM flights" | jq -r '.[0].results[0].n' 2>/dev/null)
 echo "Done. Rows remaining in D1: ${remaining:-unknown}"
