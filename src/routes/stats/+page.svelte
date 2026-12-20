@@ -31,53 +31,67 @@
 <h1>Stats</h1>
 <p class="muted">Snapshot computed {formatEpochDate(stats.computedAt)}.</p>
 
-<section class="cards">
-  <div class="card">
-    <div class="label">Flights</div>
-    <div class="value">{stats.flightCount.toLocaleString('en')}</div>
-  </div>
+<p class="total"><strong>{stats.flightCount.toLocaleString('en')}</strong> flights</p>
 
+<ul class="records">
   {#if stats.longest}
-    <a class="card" href="/flight/{stats.longest.id}">
-      <div class="label">Longest flight</div>
-      <div class="value">{formatDuration(stats.longest.duration_s)}</div>
-      <div class="sub">
-        {stats.longest.pilot_name ?? 'Unknown pilot'} · {stats.longest.flight_date}
-      </div>
-    </a>
+    <li>
+      <a href="/flight/{stats.longest.id}">
+        <span class="label">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+          Longest flight
+        </span>
+        <span class="value">{formatDuration(stats.longest.duration_s)}</span>
+        <span class="sub">{stats.longest.pilot_name ?? 'Unknown pilot'} · {stats.longest.flight_date}</span>
+      </a>
+    </li>
   {/if}
-
   {#if stats.highest}
-    <a class="card" href="/flight/{stats.highest.id}">
-      <div class="label">Highest altitude</div>
-      <div class="value">{stats.highest.max_altitude?.toLocaleString('en')} m</div>
-      <div class="sub">
-        {stats.highest.pilot_name ?? 'Unknown pilot'} · {stats.highest.flight_date}
-      </div>
-    </a>
+    <li>
+      <a href="/flight/{stats.highest.id}">
+        <span class="label">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 20 6-11 4 7 3-4 5 8z" /></svg>
+          Highest altitude
+        </span>
+        <span class="value">{stats.highest.max_altitude?.toLocaleString('en')} m</span>
+        <span class="sub">{stats.highest.pilot_name ?? 'Unknown pilot'} · {stats.highest.flight_date}</span>
+      </a>
+    </li>
   {/if}
-
   {#if stats.bestDistance}
-    <a class="card" href="/flight/{stats.bestDistance.id}">
-      <div class="label">Longest distance</div>
-      <div class="value">{formatDistance(stats.bestDistance.distance_xcontest)}</div>
-      <div class="sub">
-        {formatRoute(stats.bestDistance.route_xcontest)} · {stats.bestDistance.pilot_name ?? 'Unknown pilot'} ·
-        {stats.bestDistance.flight_date}
-      </div>
-    </a>
+    <li>
+      <a href="/flight/{stats.bestDistance.id}">
+        <span class="label">
+          <svg viewBox="0 0 24 24" aria-hidden="true"
+            ><circle cx="6" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path
+              d="M8 19h8a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h8"
+            /></svg
+          >
+          Longest distance
+        </span>
+        <span class="value">{formatDistance(stats.bestDistance.distance_xcontest)}</span>
+        <span class="sub">
+          {formatRoute(stats.bestDistance.route_xcontest)} · {stats.bestDistance.pilot_name ?? 'Unknown pilot'} · {stats
+            .bestDistance.flight_date}
+        </span>
+      </a>
+    </li>
   {/if}
-
   {#if stats.bestXcontest}
-    <a class="card" href="/flight/{stats.bestXcontest.id}">
-      <div class="label">Best score</div>
-      <div class="value">{formatScore(stats.bestXcontest.score_xcontest)}</div>
-      <div class="sub">
-        {stats.bestXcontest.pilot_name ?? 'Unknown pilot'} · {stats.bestXcontest.flight_date}
-      </div>
-    </a>
+    <li>
+      <a href="/flight/{stats.bestXcontest.id}">
+        <span class="label">
+          <svg viewBox="0 0 24 24" aria-hidden="true"
+            ><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3" /></svg
+          >
+          Best score
+        </span>
+        <span class="value">{formatScore(stats.bestXcontest.score_xcontest)}</span>
+        <span class="sub">{stats.bestXcontest.pilot_name ?? 'Unknown pilot'} · {stats.bestXcontest.flight_date}</span>
+      </a>
+    </li>
   {/if}
-</section>
+</ul>
 
 <h2>Flights per year</h2>
 <figure>
@@ -147,29 +161,53 @@
     color: #777;
     font-size: 0.9rem;
   }
-  .cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 1rem;
-    margin: 1.5rem 0 2rem;
+  .total {
+    margin: 1.5rem 0 1rem;
   }
-  .card {
+  .total strong {
+    font-size: 1.8rem;
+  }
+  .records {
+    list-style: none;
+    margin: 0 0 2rem;
+    padding: 0;
     background: #fff;
     border: 1px solid #e5e5e5;
     border-radius: 8px;
-    padding: 1rem;
+  }
+  .records li + li {
+    border-top: 1px solid #e5e5e5;
+  }
+  .records a {
+    display: grid;
+    grid-template-columns: 10rem 7rem 1fr;
+    align-items: baseline;
+    gap: 0.75rem;
+    padding: 0.7rem 1rem;
     color: inherit;
     text-decoration: none;
   }
-  a.card:hover {
-    border-color: #0064c8;
+  .records a:hover {
+    background: #f5f9fe;
   }
   .label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
     color: #777;
-    font-size: 0.85rem;
+    font-size: 0.9rem;
+  }
+  .label svg {
+    width: 1.1rem;
+    height: 1.1rem;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   .value {
-    font-size: 1.8rem;
     font-weight: 700;
   }
   .sub {
@@ -282,6 +320,12 @@
     }
     figcaption {
       margin-top: 0.75rem;
+    }
+    .records a {
+      grid-template-columns: 1fr auto;
+    }
+    .sub {
+      grid-column: 1 / -1;
     }
     /* Label above its bar: a side column would leave the bars no room. */
     .hrow {
