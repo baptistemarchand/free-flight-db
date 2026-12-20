@@ -11,7 +11,7 @@ npm run dev                                          # vite dev, bindings via Mi
 npm run check                                         # svelte-check (typecheck) — run before done
 npm run format                                        # prettier --write
 npx wrangler d1 migrations apply open-igc-db --local  # create/refresh local D1
-npm run stats:local                                   # refresh the /stats snapshot (stats:remote for prod)
+npm run stats:local                                   # refresh the /stats snapshot now (prod: hourly cron, or stats:remote)
 npm run dump:build                                    # make the zip of all flights, then dump:publish
 npm run processor:dev                                 # queue consumer on :8788, same local state
 npm run check:processor                               # typecheck workers/processor — run before done
@@ -192,13 +192,23 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
   among those with at least 50 scored flights, and (0012) each year's best score with its
   flight id (SQLite's bare-column `MAX` returns the row that holds it), and (0015) the id
   of the longest XContest distance. SQLite has no `MEDIAN`: it's `ROW_NUMBER()` over each glider's
-  scores, averaging the middle one or two. It is refreshed **by hand** with `scripts/compute-stats.sql`
-  (`npm run stats:remote`), and counts processed, non-suspicious flights only — the
-  per-year `GROUP BY` is a full date-index scan (~187k
-  reads), so it must not run per request. Record flights are stored as ids and joined at
+  scores, averaging the middle one or two. `scripts/compute-stats.sql` rebuilds it and
+  counts processed, non-suspicious flights only — the per-year `GROUP BY` is a full
+  date-index scan (~187k reads), so it must not run per request. Record flights are stored as ids and joined at
   read time (`getStats`), so a relabel shows up without a recompute. `getStats` throws if
   the row is missing, same policy as `getFlightCount`. Values are raw maxima: no outlier
   filtering, so a GPS glitch would own "highest"/"longest" until fixed in the data.
+  - **Refreshed by workers/processor's hourly cron, only when a flight was settled since
+    the last run** (`meta.stats_dirty`, migration 0024). `processFlight` sets the flag in
+    the batch that sets `processed_at` (`AND value = 0`, so one write per refresh, not per
+    flight); the cron clears it _before_ computing, so a flight settled meanwhile sets it
+    again. Uploads don't set it: an unprocessed flight isn't counted.
+  - **Once a day (03:05 UTC) it recomputes regardless**, because backfills, `gliders:remote`
+    and migrations change stats without going through `processFlight`.
+    `npm run stats:remote` still works for seeing a change at once.
+  - The worker imports the `.sql` file as text (wrangler's default rule) and runs it with
+    one `prepare`: **keep the file a single statement**.
+  - The flag row missing throws, same policy as `getFlightCount`.
 - **The zip of all flights is made by hand, on a laptop** (`scripts/dump.ts`): `dump:build`
   writes `.dump/open-igc-database-<date>.zip`, `dump:publish` uploads it to R2 under
   `dumps/` and updates the one-row `dump` table (migration 0014) that the home and API
@@ -308,7 +318,7 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
     gives a meaningless score): each run starts by NULLing the scores of flagged flights
     (via the 0006 partial index), because a flag can land after the score. So after a
     new track rule, run `backfill:suspicious`, then `backfill:xcscore`, then
-    `stats:remote`. Clearing a flag makes the flight a target again. Neither backfill
+    `stats:remote` (or wait for the daily recompute). Clearing a flag makes the flight a target again. Neither backfill
     touches `processed_at`.
     Without `<dir>` the script fetches targets from R2, which is the right mode once the
     corpus has had its first full pass. Results are written as they come (hours for a

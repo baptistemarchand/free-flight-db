@@ -1,4 +1,7 @@
--- Refresh the single `stats` row read by /stats. Run by hand after imports:
+-- Refresh the single `stats` row read by /stats. workers/processor runs this file
+-- hourly when flights were settled since the last run (meta.stats_dirty, migration
+-- 0024), and daily regardless. It imports the file as one prepared statement: keep it a
+-- single statement. By hand, to see a backfill at once:
 --   npx wrangler d1 execute open-igc-db --local  --file scripts/compute-stats.sql
 --   npx wrangler d1 execute open-igc-db --remote --file scripts/compute-stats.sql
 --

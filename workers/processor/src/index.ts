@@ -17,6 +17,7 @@ import { gunzipCapped, isGzip } from '../../../src/lib/gzip.ts';
 import { SUSPICIOUS, suspiciousFlags, trackFixes, trackFlags } from '../../../src/lib/suspicious.ts';
 import { initXcScore, scoreIgc } from '../../../scripts/lib/xcscore.ts';
 import xcScoreWasm from 'rustigc-wasm/rustigc_wasm_bg.wasm';
+import computeStatsSql from '../../../scripts/compute-stats.sql';
 
 initXcScore(xcScoreWasm);
 
@@ -48,6 +49,11 @@ const SWEEP_MIN_AGE_S = 600;
 const SWEEP_LIMIT = 1000;
 /** Queue.sendBatch accepts at most 100 messages. */
 const SEND_BATCH = 100;
+
+/** Must match the second entry of `crons` in wrangler.toml; the other one is the sweep. */
+const STATS_CRON = '5 * * * *';
+/** UTC hour of the run that recomputes even when no flight was settled. */
+const FORCED_STATS_HOUR = 3;
 
 interface Outcome {
   suspicious: number | null;
@@ -165,6 +171,9 @@ async function processFlight(env: Env, id: string, attempt: number): Promise<voi
       outcome.route_xcontest_points,
       outcome.cells?.length ?? null,
     ),
+    // Every settled flight changes /stats, if only its count. `AND value = 0` writes the
+    // row once per refresh, not once per flight.
+    env.DB.prepare("UPDATE meta SET value = 1 WHERE key = 'stats_dirty' AND value = 0"),
   ]);
 }
 
@@ -192,18 +201,46 @@ export default {
     }
   },
 
-  /** Re-enqueue unprocessed flights: failed sends, dead-lettered messages, bulk imports. */
-  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
-    const cutoff = Math.floor(Date.now() / 1000) - SWEEP_MIN_AGE_S;
-    // A range on the partial index from migration 0009: reads only unprocessed rows.
-    const { results } = await env.DB.prepare(
-      'SELECT id FROM flights WHERE processed_at IS NULL AND uploaded_at < ? ORDER BY uploaded_at LIMIT ?',
-    )
-      .bind(cutoff, SWEEP_LIMIT)
-      .all<{ id: string }>();
-    for (let i = 0; i < results.length; i += SEND_BATCH) {
-      await env.FLIGHT_QUEUE.sendBatch(results.slice(i, i + SEND_BATCH).map((r) => ({ body: { id: r.id } })));
-    }
-    if (results.length > 0) console.log(`Re-enqueued ${results.length} unprocessed flight(s).`);
+  async scheduled(event: ScheduledController, env: Env): Promise<void> {
+    if (event.cron === STATS_CRON)
+      await refreshStats(env, new Date(event.scheduledTime).getUTCHours() === FORCED_STATS_HOUR);
+    else await sweep(env);
   },
 } satisfies ExportedHandler<Env, ProcessMessage>;
+
+/** Re-enqueue unprocessed flights: failed sends, dead-lettered messages, bulk imports. */
+async function sweep(env: Env): Promise<void> {
+  const cutoff = Math.floor(Date.now() / 1000) - SWEEP_MIN_AGE_S;
+  // A range on the partial index from migration 0009: reads only unprocessed rows.
+  const { results } = await env.DB.prepare(
+    'SELECT id FROM flights WHERE processed_at IS NULL AND uploaded_at < ? ORDER BY uploaded_at LIMIT ?',
+  )
+    .bind(cutoff, SWEEP_LIMIT)
+    .all<{ id: string }>();
+  for (let i = 0; i < results.length; i += SEND_BATCH) {
+    await env.FLIGHT_QUEUE.sendBatch(results.slice(i, i + SEND_BATCH).map((r) => ({ body: { id: r.id } })));
+  }
+  if (results.length > 0) console.log(`Re-enqueued ${results.length} unprocessed flight(s).`);
+}
+
+/**
+ * Recompute the `stats` row when a flight was settled since the last run, or once a day
+ * whatever the flag says: backfills, glider syncs and migrations change stats without
+ * going through processFlight. The flag is cleared before computing, so a flight settled
+ * during the recompute sets it again for the next run.
+ */
+async function refreshStats(env: Env, force: boolean): Promise<void> {
+  const flag = await env.DB.prepare("SELECT value FROM meta WHERE key = 'stats_dirty'").first<{ value: number }>();
+  // Same policy as getFlightCount: a missing row means an unapplied migration, and
+  // recomputing every hour regardless would hide it.
+  if (!flag) throw new Error('meta.stats_dirty is missing: apply migration 0024');
+  if (flag.value === 0 && !force) return;
+  await env.DB.prepare("UPDATE meta SET value = 0 WHERE key = 'stats_dirty'").run();
+  try {
+    await env.DB.prepare(computeStatsSql).run();
+  } catch (e) {
+    await env.DB.prepare("UPDATE meta SET value = 1 WHERE key = 'stats_dirty'").run();
+    throw e;
+  }
+  console.log(`Stats recomputed${flag.value === 0 ? ' (daily run)' : ''}.`);
+}

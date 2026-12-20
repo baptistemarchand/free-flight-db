@@ -41,4 +41,6 @@ binding = "FLIGHT_QUEUE"
 queue = "flight-processing"
 
 [triggers]
-crons = ["*/30 * * * *"]
+# The sweep, then the /stats refresh (STATS_CRON in src/index.ts, which tells them apart
+# by expression). The refresh runs at :05 so the two never start in the same minute.
+crons = ["*/30 * * * *", "5 * * * *"]
