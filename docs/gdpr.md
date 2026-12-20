@@ -28,7 +28,7 @@ Internal record behind the public [privacy page](../src/routes/privacy/+page.sve
 ## Measures
 
 - `anonymizeIgc` runs in the browser, then again on the server.
-- Upload and processing times are cut to the day on flight rows that leave the server (`coarsenTimes`). The exception is `/history`, a log of uploads and reports with their exact time: it can show which flights were uploaded together, so which anonymous flights likely share a pilot.
+- Upload and processing times are cut to the day on flight rows that leave the server (`coarsenTimes`). The exception is `/history`, a log of uploads and reports with their exact time: it can show which flights were uploaded together, so which anonymous flights likely share a pilot. It also logs deletions from accounts (`FLIGHT_DELETE` with a count, `ACCOUNT_DELETE`), with no flight or account id.
 - Flight pages that show a name are `noindex`.
 - No analytics or IP addresses in our tables.
 - Accounts hold no name, email or password: passkey public keys, and hashes of session tokens.
@@ -39,7 +39,7 @@ Internal record behind the public [privacy page](../src/routes/privacy/+page.sve
 
 Pilots email privacy@free-flight-db.org with the links of their flights. Answer within one month. A flight can be in six places: its D1 row, its `history` rows (`DELETE FROM history WHERE json_extract(data, '$.flight_id') = ?`), its 1 km squares in `flight_cells` (`npm run backfill:cells -- --forget <id>`, before the file goes, since it reads it), its file in R2, the zips online, `.dump/`.
 
-Flights uploaded while signed in can be deleted by their owner on `/account`. The D1 row and the R2 file go at once. The zips online keep them until the next rebuild, as the privacy page says, and `.dump/` keeps its cached copy. Its `history` rows stay, so `/history` still lists its upload time under an id that leads nowhere. Its `flight_cells` squares stay too, found by no search once the row is gone. An email request still cleans both, as above.
+Flights uploaded while signed in can be deleted by their owner on `/account`. The D1 row, the `history` rows, the `flight_cells` squares and the R2 file go at once (`deleteUserFlights`). The zips online keep them until the next rebuild, as the privacy page says, and `.dump/` keeps its cached copy.
 
 ## Data breach
 

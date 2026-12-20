@@ -208,12 +208,15 @@ export async function reportSuspicious(db: D1Database, id: string): Promise<bool
 }
 
 /** Visitor actions logged in `history` (migration 0022), the values its CHECK allows. */
-export type ActionType = 'FLIGHT_UPLOAD' | 'FLIGHT_REPORT';
+export type ActionType = 'FLIGHT_UPLOAD' | 'FLIGHT_REPORT' | 'FLIGHT_DELETE' | 'ACCOUNT_DELETE';
 
 /** The JSON stored in `history.data`, per action type. */
 export interface ActionData {
   FLIGHT_UPLOAD: { flight_id: string };
   FLIGHT_REPORT: { flight_id: string };
+  /** How many flights an owner deleted. Never their ids (migration 0026). */
+  FLIGHT_DELETE: { count: number };
+  ACCOUNT_DELETE: Record<string, never>;
 }
 
 export type HistoryEntry = {
@@ -803,27 +806,67 @@ export async function isFlightOwner(db: D1Database, id: string, userId: string):
   return row != null;
 }
 
-/**
- * Ids among `ids` that the account owns, or all its flights when `ids` is null. The list
- * goes in as one JSON parameter: D1 caps bound parameters far below a pilot's flight count.
- */
-export async function ownedFlightIds(db: D1Database, userId: string, ids: string[] | null): Promise<string[]> {
-  const stmt =
-    ids === null
-      ? db.prepare('SELECT id FROM flights WHERE user_id = ?').bind(userId)
-      : db
-          .prepare('SELECT id FROM flights WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))')
-          .bind(userId, JSON.stringify(ids));
-  const { results } = await stmt.all<{ id: string }>();
-  return results.map((r) => r.id);
+export interface OwnedFlight {
+  id: string;
+  /** Squares stored in flight_cells, NULL when none were written (migration 0023). */
+  cell_count: number | null;
 }
 
-/** Delete owned rows by id. The caller has already deleted their files. */
+/**
+ * Up to `limit` flights among `ids` that the account owns, or among all its flights when
+ * `ids` is null. The list goes in as one JSON parameter: D1 caps bound parameters far below
+ * a pilot's flight count.
+ */
+export async function ownedFlights(
+  db: D1Database,
+  userId: string,
+  ids: string[] | null,
+  limit: number,
+): Promise<OwnedFlight[]> {
+  const stmt =
+    ids === null
+      ? db.prepare('SELECT id, cell_count FROM flights WHERE user_id = ? LIMIT ?').bind(userId, limit)
+      : db
+          .prepare(
+            'SELECT id, cell_count FROM flights WHERE user_id = ? AND id IN (SELECT value FROM json_each(?)) LIMIT ?',
+          )
+          .bind(userId, JSON.stringify(ids), limit);
+  const { results } = await stmt.all<OwnedFlight>();
+  return results;
+}
+
+/**
+ * Delete the squares of flights, given as `[id, cells]`, the cells found from each file.
+ * `flight_id = ? AND cell IN (…)` seeks each (cell, flight_id) key: flight_cells has no
+ * index on flight_id. `cell_count` goes back to NULL with them, so that if the deletion
+ * stops before the row goes, the cells backfill writes them again.
+ */
+export async function deleteFlightCells(db: D1Database, flights: [string, number[]][]): Promise<void> {
+  if (flights.length === 0) return;
+  await db.batch(
+    flights.flatMap(([id, cells]) => [
+      db
+        .prepare('DELETE FROM flight_cells WHERE flight_id = ?1 AND cell IN (SELECT value FROM json_each(?2))')
+        .bind(id, JSON.stringify(cells)),
+      db.prepare('UPDATE flights SET cell_count = NULL WHERE id = ?').bind(id),
+    ]),
+  );
+}
+
+/**
+ * Delete owned rows by id, with their `history` rows. `ids` come from `ownedFlights`: the
+ * history DELETE doesn't check the owner. The caller has already deleted their squares and
+ * files. The history rows go through `idx_history_flight` (migration 0026),
+ * whose expression the WHERE spells exactly.
+ */
 export async function deleteOwnedFlights(db: D1Database, userId: string, ids: string[]): Promise<void> {
-  await db
-    .prepare('DELETE FROM flights WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))')
-    .bind(userId, JSON.stringify(ids))
-    .run();
+  const list = JSON.stringify(ids);
+  await db.batch([
+    db.prepare('DELETE FROM flights WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))').bind(userId, list),
+    db
+      .prepare("DELETE FROM history WHERE json_extract(data, '$.flight_id') IN (SELECT value FROM json_each(?))")
+      .bind(list),
+  ]);
 }
 
 export interface Glider {

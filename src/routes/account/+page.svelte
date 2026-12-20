@@ -41,6 +41,31 @@
       if (!confirm(text)) cancel();
     };
   }
+
+  /** Flights deleted so far while "delete all" runs its rounds, null otherwise. */
+  let deletingAll: number | null = $state(null);
+  /** The total once the rounds are over. */
+  let deletedAll: number | null = $state(null);
+
+  /** "Delete all" deletes a batch per request: post again, without asking again, while more remain. */
+  function deleteAll(count: number): SubmitFunction {
+    return ({ cancel }) => {
+      if (deletingAll === null) {
+        if (!confirm(`Delete all ${count} flights of this account? This can't be undone.`)) return cancel();
+        deletingAll = 0;
+        deletedAll = null;
+      }
+      return async ({ result, update, formElement }) => {
+        if (result.type === 'success' && deletingAll !== null) {
+          deletingAll += Number(result.data?.deletedAll ?? 0);
+          if (result.data?.more) return formElement.requestSubmit();
+        }
+        deletedAll = deletingAll;
+        deletingAll = null;
+        await update();
+      };
+    };
+  }
 </script>
 
 <svelte:head>
@@ -98,6 +123,17 @@
   {#if form?.deleted}<p class="my-3 text-sm text-gray-700" role="status">
       {form.deleted} flight{form.deleted > 1 ? 's' : ''} deleted.
     </p>{/if}
+  {#if deletingAll !== null}
+    <p class="my-3 text-sm text-gray-700" role="status">Deleting… {deletingAll} so far.</p>
+  {:else if deletedAll !== null}
+    <p class="my-3 text-sm text-gray-700" role="status">{deletedAll} flight{deletedAll === 1 ? '' : 's'} deleted.</p>
+  {:else if form?.deletedAll != null}
+    <!-- Without JavaScript: one batch per press. -->
+    <p class="my-3 text-sm text-gray-700" role="status">
+      {form.deletedAll} flights deleted.{#if form.more}
+        Some remain: press "Delete all my flights" again.{/if}
+    </p>
+  {/if}
 
   <h2 class="mt-8 mb-3 text-xl font-semibold">Your flights ({account.flights.length})</h2>
   {#if account.flights.length === 0}
@@ -150,16 +186,10 @@
         </tbody>
       </table>
     </div>
-    <form
-      method="POST"
-      action="?/deleteAllFlights"
-      class="mt-4"
-      use:enhance={confirmEnhance(
-        `Delete all ${account.flights.length} flights of this account? This can't be undone.`,
-      )}
-    >
-      <button class="rounded-lg border border-red-300 bg-white px-4 py-1.5 text-sm text-red-700"
-        >Delete all my flights</button
+    <form method="POST" action="?/deleteAllFlights" class="mt-4" use:enhance={deleteAll(account.flights.length)}>
+      <button
+        class="rounded-lg border border-red-300 bg-white px-4 py-1.5 text-sm text-red-700 disabled:opacity-50"
+        disabled={deletingAll !== null}>Delete all my flights</button
       >
     </form>
   {/if}

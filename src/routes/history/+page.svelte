@@ -3,7 +3,12 @@
 
   const { data }: PageProps = $props();
 
-  const LABELS = { FLIGHT_UPLOAD: 'Upload', FLIGHT_REPORT: 'Report' } as const;
+  const LABELS = {
+    FLIGHT_UPLOAD: 'Upload',
+    FLIGHT_REPORT: 'Report',
+    FLIGHT_DELETE: 'Deletion by owner',
+    ACCOUNT_DELETE: 'Account deleted',
+  } as const;
 
   /** UTC, to the second: the server's clock, the same for every reader. */
   const formatTime = (s: number) => new Date(s * 1000).toISOString().replace('T', ' ').slice(0, 19);
@@ -16,7 +21,8 @@
 
 <h1 class="mb-2">History</h1>
 <p class="mb-4 text-sm text-gray-500">
-  Up to the latest {data.limit.toLocaleString('en')} uploads and reports, newest first. Times are UTC.
+  Up to the latest {data.limit.toLocaleString('en')} uploads, reports and deletions, newest first. Times are UTC. A deleted
+  flight's own entries are removed with it.
 </p>
 
 {#if data.entries.length === 0}
@@ -36,7 +42,13 @@
           <tr class="hover:bg-blue-50">
             <td class="font-mono text-sm">{formatTime(e.created_at)}</td>
             <td>{LABELS[e.action_type]}</td>
-            <td><a class="font-mono" href={`/flight/${e.data.flight_id}`}>{e.data.flight_id}</a></td>
+            <td>
+              {#if e.action_type === 'FLIGHT_UPLOAD' || e.action_type === 'FLIGHT_REPORT'}
+                <a class="font-mono" href={`/flight/${e.data.flight_id}`}>{e.data.flight_id}</a>
+              {:else if e.action_type === 'FLIGHT_DELETE'}
+                {e.data.count} flight{e.data.count === 1 ? '' : 's'}
+              {/if}
+            </td>
           </tr>
         {/each}
       </tbody>

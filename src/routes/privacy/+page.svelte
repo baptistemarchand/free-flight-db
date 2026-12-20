@@ -50,9 +50,9 @@
     is yours, such as your own copy of the file.
   </li>
   <li>
-    When we remove a flight, it is deleted from the site, its log entries, the API and the zip of all flights. When you
-    delete it from your account, it goes from the site and the API at once, and is left out of the next zip. Database
-    backups keep its metadata for up to 30 more days.
+    The flight is deleted from the site, its log entries and the API. When we remove it, we also replace the zip of all
+    flights; when you delete it from your account, it is left out of the next zip. Database backups keep its metadata
+    for up to 30 more days.
   </li>
   <li>We can't take back copies that other people have already downloaded.</li>
 </ul>
@@ -72,7 +72,8 @@
   </li>
   <li>
     <strong>Upload time.</strong> Flight pages, the API and the zip show only the day. A log of recent uploads and reports
-    shows the exact time, which can reveal that several anonymous flights were uploaded together.
+    shows the exact time, which can reveal that several anonymous flights were uploaded together. It also lists deletions
+    from accounts, without saying which flights or which account.
   </li>
   <li>
     <strong>Accounts, if you create one.</strong> The public key of each passkey, the day the account was created, and which

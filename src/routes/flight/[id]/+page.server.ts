@@ -45,8 +45,8 @@ export const actions: Actions = {
     if (!platform?.env) return fail(503, { ownerError: 'Database unavailable.' });
     if (!locals.user) return fail(401, { ownerError: 'Sign in first.' });
     if (!FLIGHT_ID_RE.test(params.id)) return fail(404, { ownerError: 'Flight not found.' });
-    const n = await deleteUserFlights(platform.env, locals.user.id, [params.id]);
-    if (n === 0) return fail(403, { ownerError: 'This flight is not in your account.' });
+    const { deleted } = await deleteUserFlights(platform.env, locals.user.id, [params.id]);
+    if (deleted === 0) return fail(403, { ownerError: 'This flight is not in your account.' });
     throw redirect(303, '/account');
   },
 

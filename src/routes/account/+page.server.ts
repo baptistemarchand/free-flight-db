@@ -2,7 +2,7 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { deleteUserFlights } from '$lib/account';
 import { endSession, SESSION_COOKIE } from '$lib/auth';
-import { coarsenTimes, deletePasskey, deleteUser, getUser, getUserFlights, listPasskeys } from '$lib/db';
+import { coarsenTimes, deletePasskey, deleteUser, getUser, getUserFlights, listPasskeys, logAction } from '$lib/db';
 import { FLIGHT_ID_RE } from '$lib/flight-id';
 
 export const load: PageServerLoad = async ({ locals, platform, setHeaders }) => {
@@ -28,15 +28,17 @@ export const actions: Actions = {
     if (!locals.user) return fail(401, { error: 'Sign in first.' });
     const id = (await request.formData()).get('id');
     if (typeof id !== 'string' || !FLIGHT_ID_RE.test(id)) return fail(400, { error: 'Unknown flight.' });
-    const n = await deleteUserFlights(platform.env, locals.user.id, [id]);
-    if (n === 0) return fail(404, { error: 'This flight is not in your account.' });
-    return { deleted: n };
+    const { deleted } = await deleteUserFlights(platform.env, locals.user.id, [id]);
+    if (deleted === 0) return fail(404, { error: 'This flight is not in your account.' });
+    return { deleted };
   },
 
   deleteAllFlights: async ({ platform, locals }) => {
     if (!platform?.env) return fail(503, { error: 'Database unavailable.' });
     if (!locals.user) return fail(401, { error: 'Sign in first.' });
-    return { deleted: await deleteUserFlights(platform.env, locals.user.id, null) };
+    // One batch per request: the page posts again while `more` is true.
+    const { deleted, more } = await deleteUserFlights(platform.env, locals.user.id, null);
+    return { deletedAll: deleted, more };
   },
 
   deletePasskey: async ({ request, platform, locals }) => {
@@ -53,6 +55,7 @@ export const actions: Actions = {
     if (!platform?.env) return fail(503, { error: 'Database unavailable.' });
     if (!locals.user) return fail(401, { error: 'Sign in first.' });
     await deleteUser(platform.env.DB, locals.user.id);
+    await logAction(platform.env.DB, 'ACCOUNT_DELETE', {});
     cookies.delete(SESSION_COOKIE, { path: '/' });
     throw redirect(303, '/account');
   },

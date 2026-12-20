@@ -99,7 +99,12 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
   keeps the exact values. Any new query or export of these columns needs it.
 - **`history` logs visitor actions** (migration 0022): `FLIGHT_UPLOAD` from `ingestIgc`,
   after the R2 put, and `FLIGHT_REPORT` from the flight page's report action, each with
-  `{"flight_id"}` as JSON `data`. `/history`, linked from nowhere, shows the newest
+  `{"flight_id"}` as JSON `data`. Migration 0026 adds `FLIGHT_DELETE` (`{"count"}`) and
+  `ACCOUNT_DELETE` (`{}`) from the account pages: **never an id in those two**, since ids
+  deleted the same second would group a pilot's flights. It also indexes
+  `json_extract(data, '$.flight_id')`; a query must spell that expression exactly to use it.
+  A new action type means rebuilding the table, as 0026 does, because of the `CHECK`.
+  `/history`, linked from nowhere, shows the newest
   `HISTORY_LIMIT` rows with their **exact** time: a deliberate exception to `coarsenTimes`,
   written up in `/privacy` and `docs/gdpr.md`. Written by the app, never by a trigger, so
   bulk imports log nothing. `logAction` never throws: a failed log fails no upload.
@@ -123,13 +128,13 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
     passkey joins. User verification is required, since the passkey is the only factor.
     Attestation is `none`. The rpId is the request's host name, so a passkey made on one host
     doesn't work on another (a `*.pages.dev` preview).
-  - **Deleting flights is R2 first, then D1** (`deleteUserFlights`): a failure in between
-    leaves a row the owner can delete again, not a public file that nothing lists. The zips
-    online keep them until the next `dump:build`, which `/privacy` says. Unlike an email
-    removal, it leaves the flight's `history` rows, which `/history` still lists under an id
-    that leads nowhere, and its `flight_cells` squares, which no search finds once the row is
-    gone (searches join flights). Cleaning them would mean a scan of `history` and a re-parse
-    of the file on the app's Worker.
+  - **An owner's deletion cleans what an email removal does** (`deleteUserFlights`), in
+    this order: the `flight_cells` squares, found by parsing the file the way the processor
+    does (the table has no index on `flight_id`); the R2 file; the row and its `history`
+    rows. Files before rows, so a failure leaves a row the owner can delete again, not a
+    public file that nothing lists. At most `DELETE_BATCH` flights per request, since each
+    costs a file read and a parse: "delete all" posts again while `more` is true. The zips
+    online keep them until the next `dump:build`, which `/privacy` says.
   - **Deleting an account unlinks its flights** (`ON DELETE SET NULL`, D1 enforces foreign
     keys) and leaves them online. A pilot's last passkey can't be removed on its own.
   - **Changing a glider rewrites `glider_alias_id` only** (`setFlightGlider`), pointing at the
