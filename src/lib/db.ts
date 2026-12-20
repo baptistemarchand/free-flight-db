@@ -67,15 +67,18 @@ export type NewFlight = Omit<Flight, ProcessedColumns | 'track_hash'> & { track_
  *
  * The processed columns are left to their NULL defaults: `processed_at IS NULL` is what
  * makes workers/processor pick the flight up.
+ *
+ * `userId` links the flight to the account that uploaded it. It is part of this INSERT,
+ * not a later UPDATE: a refused insert (an id taken by another flight) must link nothing.
  */
-export async function insertFlight(db: D1Database, f: NewFlight): Promise<boolean> {
+export async function insertFlight(db: D1Database, f: NewFlight, userId: string | null): Promise<boolean> {
   const res = await db
     .prepare(
       `INSERT INTO flights
          (id, flight_date, pilot_name, takeoff_lat, takeoff_lon, landing_lat, landing_lon,
           duration_s, max_altitude, point_count, glider_type, size_bytes, uploaded_at,
-          takeoff_hour, takeoff_tz, track_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          takeoff_hour, takeoff_tz, track_hash, user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT DO NOTHING`,
     )
     .bind(
@@ -95,6 +98,7 @@ export async function insertFlight(db: D1Database, f: NewFlight): Promise<boolea
       f.takeoff_hour,
       f.takeoff_tz,
       f.track_hash,
+      userId,
     )
     .run();
   // `> 0`, not `=== 1`: D1 counts the row the flight_count trigger (migration 0004)
@@ -136,7 +140,9 @@ export interface FlightRoutePoints {
 
 export async function getFlight(db: D1Database, id: string): Promise<(Flight & GliderName & FlightRoutePoints) | null> {
   const row = await db
-    .prepare(`SELECT f.*, ${GLIDER_COLUMNS} FROM flights f ${GLIDER_JOIN} WHERE f.id = ?`)
+    .prepare(
+      `SELECT ${FLIGHT_SELECT}, f.route_xcontest_points, ${GLIDER_COLUMNS} FROM flights f ${GLIDER_JOIN} WHERE f.id = ?`,
+    )
     .bind(id)
     .first<Flight & GliderName & FlightRoutePoints>();
   return row && coarsenTimes(row);
@@ -400,6 +406,13 @@ export type FlightColumn = (typeof FLIGHT_COLUMNS)[number];
 type Assert<T extends true> = T;
 type _AllColumnsListed = Assert<Exclude<keyof Flight, FlightColumn> extends never ? true : false>;
 
+/**
+ * Every `Flight` column of `flights f`, for the queries joined with the glider tables.
+ * Never `f.*` or `SELECT *` on flights: the table also holds columns that must not leave
+ * the server, `user_id` above all (migration 0025), and these rows go to the browser.
+ */
+const FLIGHT_SELECT = FLIGHT_COLUMNS.map((c) => `f.${c}`).join(', ');
+
 export interface FlightsPage {
   /** Only the columns the caller asked for are present — see `getFlightsPage`. */
   flights: Partial<Flight>[];
@@ -604,7 +617,7 @@ export async function searchFlights(db: D1Database, p: SearchParams): Promise<Se
   // `f.id`, qualified: the glider join brings two more `id` columns.
   const { results } = await db
     .prepare(
-      `SELECT f.*, ${GLIDER_COLUMNS} FROM ${fromSql} ${GLIDER_JOIN} ${whereSql}
+      `SELECT ${FLIGHT_SELECT}, ${GLIDER_COLUMNS} FROM ${fromSql} ${GLIDER_JOIN} ${whereSql}
        ORDER BY ${sortCol} ${dir}, f.id ${dir}
        LIMIT ? OFFSET ?`,
     )
@@ -612,4 +625,249 @@ export async function searchFlights(db: D1Database, p: SearchParams): Promise<Se
     .all<Flight & GliderName>();
 
   return { flights: (results ?? []).map(coarsenTimes), total };
+}
+
+// Accounts (migration 0025). The WebAuthn and session logic is in src/lib/auth.ts.
+
+/** How long a WebAuthn challenge can be answered. */
+const CHALLENGE_TTL_S = 5 * 60;
+
+/** Store a challenge for a sign-in (`userId` null) or for a new passkey of `userId`. */
+export async function createChallenge(
+  db: D1Database,
+  challenge: string,
+  userId: string | null,
+  now: number,
+): Promise<void> {
+  // Answered challenges are deleted when used. This sweeps the abandoned ones.
+  await db.batch([
+    db.prepare('DELETE FROM webauthn_challenges WHERE expires_at < ?').bind(now),
+    db
+      .prepare('INSERT INTO webauthn_challenges (challenge, user_id, expires_at) VALUES (?, ?, ?)')
+      .bind(challenge, userId, now + CHALLENGE_TTL_S),
+  ]);
+}
+
+/**
+ * Consume a challenge. Null when it is unknown, expired or already used: the DELETE is
+ * what makes each one single-use, even under two concurrent answers.
+ */
+export async function takeChallenge(
+  db: D1Database,
+  challenge: string,
+  now: number,
+): Promise<{ user_id: string | null } | null> {
+  return db
+    .prepare('DELETE FROM webauthn_challenges WHERE challenge = ? AND expires_at >= ? RETURNING user_id')
+    .bind(challenge, now)
+    .first<{ user_id: string | null }>();
+}
+
+export interface User {
+  id: string;
+  created_at: number;
+}
+
+export async function getUser(db: D1Database, id: string): Promise<User | null> {
+  return db.prepare('SELECT id, created_at FROM users WHERE id = ?').bind(id).first<User>();
+}
+
+/** Delete an account: its passkeys and sessions go with it, its flights stay online, unlinked. */
+export async function deleteUser(db: D1Database, id: string): Promise<void> {
+  await db.prepare('DELETE FROM users WHERE id = ?').bind(id).run();
+}
+
+export interface StoredPasskey {
+  id: string;
+  user_id: string;
+  /** SubjectPublicKeyInfo. D1 returns a BLOB as an array of bytes. */
+  public_key: ArrayBuffer | number[];
+  algorithm: number;
+}
+
+export async function getPasskey(db: D1Database, id: string): Promise<StoredPasskey | null> {
+  return db
+    .prepare('SELECT id, user_id, public_key, algorithm FROM passkeys WHERE id = ?')
+    .bind(id)
+    .first<StoredPasskey>();
+}
+
+/**
+ * Store a verified passkey, creating its account first when `newUser`. False when the
+ * credential id is already registered.
+ */
+export async function addPasskey(
+  db: D1Database,
+  p: { id: string; user_id: string; public_key: Uint8Array; algorithm: number },
+  newUser: boolean,
+  now: number,
+): Promise<boolean> {
+  const insertPasskey = db
+    .prepare(
+      `INSERT INTO passkeys (id, user_id, public_key, algorithm, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT DO NOTHING`,
+    )
+    .bind(p.id, p.user_id, p.public_key, p.algorithm, now);
+  const results = await db.batch([
+    ...(newUser ? [db.prepare('INSERT INTO users (id, created_at) VALUES (?, ?)').bind(p.user_id, now)] : []),
+    insertPasskey,
+  ]);
+  return results[results.length - 1].meta.changes > 0;
+}
+
+export interface PasskeySummary {
+  id: string;
+  created_at: number;
+}
+
+export async function listPasskeys(db: D1Database, userId: string): Promise<PasskeySummary[]> {
+  const { results } = await db
+    .prepare('SELECT id, created_at FROM passkeys WHERE user_id = ? ORDER BY created_at')
+    .bind(userId)
+    .all<PasskeySummary>();
+  return results;
+}
+
+/** Remove a passkey, never the account's last one: that would lock its owner out. */
+export async function deletePasskey(db: D1Database, userId: string, id: string): Promise<boolean> {
+  const res = await db
+    .prepare(
+      `DELETE FROM passkeys WHERE id = ?1 AND user_id = ?2
+         AND (SELECT COUNT(*) FROM passkeys WHERE user_id = ?2) > 1`,
+    )
+    .bind(id, userId)
+    .run();
+  return res.meta.changes > 0;
+}
+
+/** Open a session, sweeping the account's expired ones. */
+export async function createSession(
+  db: D1Database,
+  tokenHash: string,
+  userId: string,
+  now: number,
+  expiresAt: number,
+): Promise<void> {
+  await db.batch([
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at < ?').bind(userId, now),
+    db
+      .prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
+      .bind(tokenHash, userId, expiresAt),
+  ]);
+}
+
+/** Account of an unexpired session, or null. */
+export async function getSessionUser(db: D1Database, tokenHash: string, now: number): Promise<string | null> {
+  return db
+    .prepare('SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?')
+    .bind(tokenHash, now)
+    .first<string>('user_id');
+}
+
+export async function deleteSession(db: D1Database, tokenHash: string): Promise<void> {
+  await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
+}
+
+/** A row of the account page's flight list. */
+export type UserFlight = Pick<
+  Flight,
+  | 'id'
+  | 'flight_date'
+  | 'pilot_name'
+  | 'glider_type'
+  | 'duration_s'
+  | 'distance_xcontest'
+  | 'suspicious'
+  | 'processed_at'
+> &
+  GliderName;
+
+/** The flights an account uploaded, newest first, unprocessed and suspicious ones included. */
+export async function getUserFlights(db: D1Database, userId: string): Promise<UserFlight[]> {
+  // The partial index (user_id, flight_date, id) serves both the WHERE and the ORDER BY.
+  const { results } = await db
+    .prepare(
+      `SELECT f.id, f.flight_date, f.pilot_name, f.glider_type, f.duration_s, f.distance_xcontest,
+         f.suspicious, f.processed_at, ${GLIDER_COLUMNS}
+       FROM flights f ${GLIDER_JOIN}
+       WHERE f.user_id = ?
+       ORDER BY f.flight_date DESC, f.id DESC`,
+    )
+    .bind(userId)
+    .all<UserFlight>();
+  return results;
+}
+
+export async function isFlightOwner(db: D1Database, id: string, userId: string): Promise<boolean> {
+  const row = await db.prepare('SELECT 1 FROM flights WHERE id = ? AND user_id = ?').bind(id, userId).first();
+  return row != null;
+}
+
+/**
+ * Ids among `ids` that the account owns, or all its flights when `ids` is null. The list
+ * goes in as one JSON parameter: D1 caps bound parameters far below a pilot's flight count.
+ */
+export async function ownedFlightIds(db: D1Database, userId: string, ids: string[] | null): Promise<string[]> {
+  const stmt =
+    ids === null
+      ? db.prepare('SELECT id FROM flights WHERE user_id = ?').bind(userId)
+      : db
+          .prepare('SELECT id FROM flights WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))')
+          .bind(userId, JSON.stringify(ids));
+  const { results } = await stmt.all<{ id: string }>();
+  return results.map((r) => r.id);
+}
+
+/** Delete owned rows by id. The caller has already deleted their files. */
+export async function deleteOwnedFlights(db: D1Database, userId: string, ids: string[]): Promise<void> {
+  await db
+    .prepare('DELETE FROM flights WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))')
+    .bind(userId, JSON.stringify(ids))
+    .run();
+}
+
+export interface Glider {
+  id: number;
+  brand: string;
+  model: string;
+}
+
+/** Every curated glider, for the glider picker. */
+export async function getGliders(db: D1Database): Promise<Glider[]> {
+  const { results } = await db.prepare('SELECT id, brand, model FROM gliders ORDER BY brand, model').all<Glider>();
+  return results;
+}
+
+/**
+ * Link an owned, processed flight to a curated glider. `glider_type` stays what the file
+ * says: like every link, this one goes through an alias, the one of the glider's first
+ * key, created if no flight had used it yet. A later sync of data/gliders.csv re-resolves
+ * that alias like the others, so the flight follows curation changes.
+ *
+ * Processed flights only, because workers/processor sets `glider_alias_id` from the file
+ * and would undo the choice.
+ */
+export async function setFlightGlider(db: D1Database, id: string, userId: string, gliderId: number): Promise<boolean> {
+  const firstKey = 'FROM glider_keys k WHERE k.glider_id = ?1 ORDER BY k.brand_key, k.model_key LIMIT 1';
+  const results = await db.batch([
+    // `WHERE true`: without a WHERE, SQLite would parse ON CONFLICT as a join constraint.
+    db
+      .prepare(
+        `INSERT INTO glider_aliases (brand_key, model_key, glider_id)
+         SELECT * FROM (SELECT k.brand_key, k.model_key, k.glider_id ${firstKey}) WHERE true
+         ON CONFLICT (brand_key, model_key) DO NOTHING`,
+      )
+      .bind(gliderId),
+    db
+      .prepare(
+        `UPDATE flights SET glider_alias_id = (
+           SELECT ga.id FROM glider_aliases ga
+           JOIN (SELECT k.brand_key, k.model_key ${firstKey}) fk
+             ON ga.brand_key = fk.brand_key AND ga.model_key = fk.model_key)
+         WHERE id = ?2 AND user_id = ?3 AND processed_at IS NOT NULL
+           AND EXISTS (SELECT 1 FROM glider_keys WHERE glider_id = ?1)`,
+      )
+      .bind(gliderId, id, userId),
+  ]);
+  return results[1].meta.changes > 0;
 }

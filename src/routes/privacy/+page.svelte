@@ -37,20 +37,22 @@
 
 {@render title('Remove a flight', 'removal')}
 {#snippet removal()}
-  If you want some of your flights removed, email {@render link(`mailto:${CONTACT}?subject=Flight%20removal`, CONTACT)} with
-  the links of the flights. You don't have to give a reason. You can also ask us to keep a flight and remove only the name.
+  If you uploaded a flight while signed in, you can delete it yourself from {@render link('/account', 'your account')}.
+  Otherwise, email {@render link(`mailto:${CONTACT}?subject=Flight%20removal`, CONTACT)} with the links of the flights. You
+  don't have to give a reason. You can also ask us to keep a flight and remove only the name.
 {/snippet}
 {@render p(removal)}
 <ul class="my-4 max-w-prose list-disc pl-5 leading-relaxed">
   <li>We answer within one month. It's free.</li>
   <li>
-    An anonymous flight carries nothing that links it to you, so we can't search for all your flights. Send the links,
-    or the date and takeoff of each flight. We may ask for something that shows the flight is yours, such as your own
-    copy of the file.
+    An anonymous flight uploaded without an account carries nothing that links it to you, so we can't search for all
+    your flights. Send the links, or the date and takeoff of each flight. We may ask for something that shows the flight
+    is yours, such as your own copy of the file.
   </li>
   <li>
-    The flight is deleted from the site, its log entries, the API and the zip of all flights. Database backups keep its
-    metadata for up to 30 more days.
+    When we remove a flight, it is deleted from the site, its log entries, the API and the zip of all flights. When you
+    delete it from your account, it goes from the site and the API at once, and is left out of the next zip. Database
+    backups keep its metadata for up to 30 more days.
   </li>
   <li>We can't take back copies that other people have already downloaded.</li>
 </ul>
@@ -73,8 +75,13 @@
     shows the exact time, which can reveal that several anonymous flights were uploaded together.
   </li>
   <li>
-    <strong>Visits.</strong> There are no accounts, cookies, ads or analytics. Our host receives your IP address and browser
-    details to deliver the pages and block attacks. We don't store them with the flights.
+    <strong>Accounts, if you create one.</strong> The public key of each passkey, the day the account was created, and which
+    flights you uploaded while signed in. No name, email or password. Nobody but you can see which account uploaded a flight.
+  </li>
+  <li>
+    <strong>Visits.</strong> There are no ads or analytics. If you sign in, a cookie keeps you signed in: the account can't
+    work without it, so we don't ask for consent. Our host receives your IP address and browser details to deliver the pages
+    and block attacks. We don't store them with the flights.
   </li>
 </ul>
 
@@ -94,6 +101,9 @@
   <li>
     <strong>Tracks and visits: legitimate interest</strong> (article 6.1.f): offering an open dataset for research and the
     sport, and running a secure site. You can object at any time, and we then remove the flight.
+  </li>
+  <li>
+    <strong>Accounts: the service you asked for</strong> (article 6.1.b). You can delete your account at any time.
   </li>
 </ul>
 {#snippet cc0()}
@@ -127,7 +137,8 @@
 {@render title('How long')}
 {#snippet howLong()}
   Flights stay for as long as the site exists, because a research dataset is useful over the long term, or until you ask
-  for their removal.
+  for their removal. An account stays until you delete it, and a sign-in lasts a year. Deleting an account leaves its
+  flights online, linked to no account.
 {/snippet}
 {@render p(howLong)}
 
@@ -144,4 +155,4 @@
 {/snippet}
 {@render p(auto)}
 
-<p class="mt-8 text-sm text-gray-500">Last updated on 2026-12-16.</p>
+<p class="mt-8 text-sm text-gray-500">Last updated on 2026-12-20.</p>

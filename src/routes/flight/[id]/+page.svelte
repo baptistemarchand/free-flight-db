@@ -13,6 +13,12 @@
   const reasons = $derived(suspiciousReasons(f.suspicious));
   // Processed flights only lack a score when they are suspicious, which the banner explains.
   const noScore = $derived(f.processed_at == null ? 'Pending' : '—');
+  /** The glider picker's options, grouped by brand. */
+  const gliderBrands = $derived.by(() => {
+    const byBrand = new Map<string, typeof data.gliders>();
+    for (const g of data.gliders) byBrand.set(g.brand, [...(byBrand.get(g.brand) ?? []), g]);
+    return byBrand;
+  });
 
   let mapEl: HTMLDivElement | undefined = $state();
   // Optimistically show the map box; hidden if the track can't be fetched/parsed.
@@ -319,6 +325,56 @@
   {/if}
 </form>
 
-<p class="mt-2 text-sm text-gray-500">
-  Is this your flight? <a class="text-blue-600 hover:underline" href="/privacy#removal">Ask for its removal</a>.
-</p>
+{#if data.owner}
+  <section class="mt-8 max-w-md rounded-lg border border-gray-200 p-4">
+    <h2 class="mb-3 text-lg font-semibold">Your flight</h2>
+    {#if f.processed_at == null}
+      <p class="text-sm text-gray-600">You can change the glider once the flight has been processed.</p>
+    {:else}
+      <form
+        method="POST"
+        action="?/glider"
+        class="flex flex-wrap items-center gap-2 text-sm"
+        use:enhance={() => {
+          return async ({ update }) => {
+            await update({ reset: false });
+          };
+        }}
+      >
+        <label for="glider">Glider</label>
+        <select id="glider" name="glider" required class="max-w-full rounded border border-gray-300 px-2 py-1">
+          <option value="">Choose…</option>
+          {#each gliderBrands as [brand, models] (brand)}
+            <optgroup label={brand}>
+              {#each models as g (g.id)}
+                <option value={g.id} selected={g.brand === f.glider_brand && g.model === f.glider_model}
+                  >{g.model}</option
+                >
+              {/each}
+            </optgroup>
+          {/each}
+        </select>
+        <button class="rounded border border-gray-300 bg-white px-3 py-1">Save</button>
+        {#if form?.gliderSet}<span class="text-gray-600" role="status">Saved.</span>{/if}
+      </form>
+      <p class="mt-2 text-xs text-gray-500">
+        Shown on the site. The file keeps what the instrument wrote. Missing glider? Write to us.
+      </p>
+    {/if}
+    <form
+      method="POST"
+      action="?/delete"
+      class="mt-4"
+      onsubmit={(e) => {
+        if (!confirm("Delete this flight? This can't be undone.")) e.preventDefault();
+      }}
+    >
+      <button class="rounded border border-red-300 bg-white px-3 py-1 text-sm text-red-700">Delete this flight</button>
+    </form>
+    {#if form?.ownerError}<p class="mt-2 text-sm text-red-600">{form.ownerError}</p>{/if}
+  </section>
+{:else}
+  <p class="mt-2 text-sm text-gray-500">
+    Is this your flight? <a class="text-blue-600 hover:underline" href="/privacy#removal">Ask for its removal</a>.
+  </p>
+{/if}

@@ -103,8 +103,41 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
   `HISTORY_LIMIT` rows with their **exact** time: a deliberate exception to `coarsenTimes`,
   written up in `/privacy` and `docs/gdpr.md`. Written by the app, never by a trigger, so
   bulk imports log nothing. `logAction` never throws: a failed log fails no upload.
-- **Removals are asked for by email**, as `/privacy` and `/faq` say. Keep `/privacy` and
+- **Removals are asked for by email**, as `/privacy` and `/faq` say, or done by the owner on
+  `/account` for flights uploaded while signed in (accounts, below). Keep `/privacy` and
   `docs/gdpr.md` in sync with what the code does.
+- **Accounts are optional and passkey-only** (migration 0025, `src/lib/auth.ts`). No name,
+  email or password is stored: `users` is an id and a day, `passkeys` their public keys
+  (SPKI from the browser's `getPublicKey()`, so the server decodes no CBOR), `sessions` the
+  SHA-256 of cookie tokens. No dependency: WebCrypto verifies ES256, EdDSA and RS256.
+  - **`flights.user_id` never leaves the server** but to its owner: it links an anonymous
+    flight to a person. It is not in `Flight`/`FLIGHT_COLUMNS`, so not in the API or the
+    zip, and **nothing selects `*` or `f.*` from flights**: `getFlight` and `searchFlights`
+    use `FLIGHT_SELECT`, because their rows go to the browser. The flight page computes
+    `owner` on the server.
+  - **Only flights uploaded while signed in are linked**, by the INSERT itself
+    (`insertFlight`'s `userId`), so a refused insert links nothing. No claiming later: a
+    published file proves nothing, anyone can download it. Older flights: email.
+  - **Challenges are single-use D1 rows** (`takeChallenge` deletes with `RETURNING`), and a
+    registration's challenge carries the account id: the client never picks which account a
+    passkey joins. User verification is required, since the passkey is the only factor.
+    Attestation is `none`. The rpId is the request's host name, so a passkey made on one host
+    doesn't work on another (a `*.pages.dev` preview).
+  - **Deleting flights is R2 first, then D1** (`deleteUserFlights`): a failure in between
+    leaves a row the owner can delete again, not a public file that nothing lists. The zips
+    online keep them until the next `dump:build`, which `/privacy` says. Unlike an email
+    removal, it leaves the flight's `history` rows, which `/history` still lists under an id
+    that leads nowhere, and its `flight_cells` squares, which no search finds once the row is
+    gone (searches join flights). Cleaning them would mean a scan of `history` and a re-parse
+    of the file on the app's Worker.
+  - **Deleting an account unlinks its flights** (`ON DELETE SET NULL`, D1 enforces foreign
+    keys) and leaves them online. A pilot's last passkey can't be removed on its own.
+  - **Changing a glider rewrites `glider_alias_id` only** (`setFlightGlider`), pointing at the
+    alias of the curated glider's first key. `glider_type` stays the file's. Processed flights
+    only: the processor sets the link from the file and would undo the choice.
+  - `hooks.server.ts` reads D1 only when a session cookie is present. Pages served with
+    `Cache-Control: public` must not vary with the visitor, which is why the nav's Account link
+    is the same for everyone.
 - **Metadata is parsed once, at upload** (`extractMetadata` in `src/lib/igc.ts`, via
   `igc-parser`) — in the **browser** for the upload page, on the Worker for API and
   no-JS uploads (see the trusted-metadata invariant below). Track points are never stored — D1 holds only the metadata columns
@@ -452,6 +485,9 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
 - `src/lib/igc.ts` — parse/validate/extract; re-exports `src/lib/anonymize.ts`.
 - `src/lib/anonymize.ts` — `anonymizeIgc`, the stored bytes of anonymous uploads.
 - `src/lib/flight-id.ts` — `newFlightId`, `trackKey` (what `track_hash` hashes), `FLIGHT_ID_RE`.
+- `src/lib/auth.ts` — WebAuthn verification and sessions, Worker side; `src/lib/passkey.ts` is
+  the browser side, `src/routes/account/passkey/[step]` the endpoints between them.
+- `src/lib/account.ts` — `deleteUserFlights`, an owner deleting flights (R2 and D1).
 - `src/lib/gzip.ts` — `gzip`, `isGzip`, `gunzipCapped`, shared by Worker and browser.
 - `src/lib/db.ts` — all D1 queries. `searchFlights` sort is whitelisted via
   `SORT_COLUMNS` (never interpolate a raw sort param); filters use bound `?` params.
@@ -502,7 +538,8 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
 
 ## Known gaps
 
-No rate limiting / WAF on upload yet (noted in README as production TODO).
+No rate limiting / WAF on upload yet (noted in README as production TODO). Same for the
+passkey endpoints: anyone can make `webauthn_challenges` rows, swept when they expire.
 
 Crawler cost control is only half done. `static/robots.txt` disallows `/browse?` (the
 faceted URLs — every sort/dir/page/filter combination is a distinct URL running its own

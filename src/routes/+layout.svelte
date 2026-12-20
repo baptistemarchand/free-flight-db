@@ -13,6 +13,7 @@
     { href: '/download', label: 'Download' },
     { href: '/api', label: 'API' },
     { href: '/faq', label: 'FAQ' },
+    { href: '/account', label: 'Account' },
   ];
 </script>
 

@@ -4,7 +4,7 @@
   import { gunzipCapped, gzip, isGzip } from '$lib/gzip';
   import { anonymizeIgc, extractMetadata, METADATA_HEADER } from '$lib/igc';
 
-  let { form }: PageProps = $props();
+  let { data, form }: PageProps = $props();
 
   interface FileResult {
     name: string;
@@ -261,6 +261,16 @@
   The GPS track is always public, and may be enough to recognize the pilot even without a name. You can
   <a class="text-blue-600 hover:underline" href="/privacy#removal">ask for a flight's removal</a> at any time: keep the links
   shown after the upload, they are the easiest way to find your flights again.
+</p>
+<p class="max-w-xl text-gray-700 mb-5">
+  {#if data.signedIn}
+    You are signed in: these flights will be listed in <a class="text-blue-600 hover:underline" href="/account"
+      >your account</a
+    >, where you can delete them or fix their glider. Nobody else can see which account uploaded a flight.
+  {:else}
+    <a class="text-blue-600 hover:underline" href="/account">Sign in</a> first to find these flights in your account later,
+    and delete them yourself. An account is optional.
+  {/if}
 </p>
 
 <!-- JS path: handleSubmit fans out one request per file. Without JS the form posts

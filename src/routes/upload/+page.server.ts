@@ -1,6 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import { ingestIgc } from '$lib/upload';
-import type { Actions } from './$types';
+import type { Actions, PageServerLoad } from './$types';
 
 const MAX_FILES = 500;
 
@@ -11,8 +11,10 @@ interface FileResult {
   error?: string;
 }
 
+export const load: PageServerLoad = ({ locals }) => ({ signedIn: locals.user != null });
+
 export const actions: Actions = {
-  default: async ({ request, platform }) => {
+  default: async ({ request, platform, locals }) => {
     if (!platform?.env) return fail(503, { error: 'Storage unavailable.' });
     const env = platform.env;
 
@@ -38,6 +40,7 @@ export const actions: Actions = {
         const result = await ingestIgc(env, await file.arrayBuffer(), {
           anonymous,
           uploadedAt: now,
+          userId: locals.user?.id,
         });
         if (!result.ok) {
           results.push({

@@ -6,7 +6,10 @@ import type { ProcessMessage } from '$lib/upload';
 declare global {
   namespace App {
     // interface Error {}
-    // interface Locals {}
+    interface Locals {
+      /** The signed-in account (src/hooks.server.ts), null when signed out. */
+      user: { id: string } | null;
+    }
     // interface PageData {}
     // interface PageState {}
     interface Platform {

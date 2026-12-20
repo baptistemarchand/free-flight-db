@@ -1,11 +1,12 @@
-import { error, fail } from '@sveltejs/kit';
+import { error, fail, redirect } from '@sveltejs/kit';
 import { dev } from '$app/environment';
 import type { Actions, PageServerLoad } from './$types';
-import { getFlight, logAction, reportSuspicious } from '$lib/db';
+import { deleteUserFlights } from '$lib/account';
+import { getFlight, getGliders, isFlightOwner, logAction, reportSuspicious, setFlightGlider } from '$lib/db';
 import { FLIGHT_ID_RE } from '$lib/flight-id';
 import { parseRoutePoints } from '$lib/xc-route';
 
-export const load: PageServerLoad = async ({ params, platform }) => {
+export const load: PageServerLoad = async ({ params, platform, locals }) => {
   if (!platform?.env) throw error(503, 'Database unavailable');
   if (!FLIGHT_ID_RE.test(params.id)) throw error(404, 'Not found');
 
@@ -24,7 +25,11 @@ export const load: PageServerLoad = async ({ params, platform }) => {
   // The map track is fetched from `downloadUrl` and parsed in the browser (see
   // +page.svelte). The worker deliberately does NOT read/parse the .igc here — that
   // re-parse ran on every detail view and was the app's heaviest CPU cost.
-  return { flight, downloadUrl, route: parseRoutePoints(route_xcontest_points) };
+  // Computed here, so that which account uploaded the flight never reaches the page.
+  const owner = locals.user != null && (await isFlightOwner(platform.env.DB, flight.id, locals.user.id));
+  const gliders = owner && flight.processed_at != null ? await getGliders(platform.env.DB) : [];
+
+  return { flight, downloadUrl, route: parseRoutePoints(route_xcontest_points), owner, gliders };
 };
 
 export const actions: Actions = {
@@ -34,5 +39,26 @@ export const actions: Actions = {
     if (!(await reportSuspicious(platform.env.DB, params.id))) return fail(404, { error: 'Flight not found.' });
     await logAction(platform.env.DB, 'FLIGHT_REPORT', { flight_id: params.id });
     return { reported: true };
+  },
+
+  delete: async ({ params, platform, locals }) => {
+    if (!platform?.env) return fail(503, { ownerError: 'Database unavailable.' });
+    if (!locals.user) return fail(401, { ownerError: 'Sign in first.' });
+    if (!FLIGHT_ID_RE.test(params.id)) return fail(404, { ownerError: 'Flight not found.' });
+    const n = await deleteUserFlights(platform.env, locals.user.id, [params.id]);
+    if (n === 0) return fail(403, { ownerError: 'This flight is not in your account.' });
+    throw redirect(303, '/account');
+  },
+
+  glider: async ({ params, request, platform, locals }) => {
+    if (!platform?.env) return fail(503, { ownerError: 'Database unavailable.' });
+    if (!locals.user) return fail(401, { ownerError: 'Sign in first.' });
+    if (!FLIGHT_ID_RE.test(params.id)) return fail(404, { ownerError: 'Flight not found.' });
+    const gliderId = Number((await request.formData()).get('glider'));
+    if (!Number.isInteger(gliderId) || gliderId <= 0) return fail(400, { ownerError: 'Pick a glider.' });
+    if (!(await setFlightGlider(platform.env.DB, params.id, locals.user.id, gliderId))) {
+      return fail(400, { ownerError: 'The glider could not be changed.' });
+    }
+    return { gliderSet: true };
   },
 };

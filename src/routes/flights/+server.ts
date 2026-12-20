@@ -103,13 +103,14 @@ export const GET: RequestHandler = async ({ platform, url }) => {
  * trips SvelteKit's CSRF form-submission guard. The file is anonymized (see `anonymizeIgc`)
  * and the pilot listed as "Anonymous" unless `?named=1` is passed. `?anonymous=1`, from
  * when names were the default, still wins over it. No auth — this endpoint is for scripts.
+ * A session cookie, which the upload page sends, links the flight to the signed-in account.
  *
  * Responds 201 with the flight row plus `url`. Re-uploads are refused: 409 with `error`
  * and the existing flight's `id` and `url` when the same track is already stored (dedup
  * by `track_hash`, its GPS fixes), 400 for junk. A new flight starts
  * unprocessed (`processed_at: null`); glitch checks and XC scores follow asynchronously.
  */
-export const POST: RequestHandler = async ({ request, platform, url }) => {
+export const POST: RequestHandler = async ({ request, platform, url, locals }) => {
   if (!platform?.env) throw error(503, 'Storage unavailable');
 
   const buf = await request.arrayBuffer();
@@ -129,6 +130,8 @@ export const POST: RequestHandler = async ({ request, platform, url }) => {
     anonymous,
     uploadedAt: Math.floor(Date.now() / 1000),
     claimedMetadata,
+    // The upload page posts here with the session cookie. Scripts have none.
+    userId: locals.user?.id,
   });
 
   if (!result.ok) {

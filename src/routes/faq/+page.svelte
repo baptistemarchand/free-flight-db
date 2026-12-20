@@ -35,9 +35,19 @@
 <h2 class="mt-8 mb-4 text-xl font-semibold">How do I remove a flight?</h2>
 
 <p class="my-4 leading-relaxed">
-  Email <a class="text-blue-600 hover:underline" href="mailto:privacy@free-flight-db.org?subject=Flight%20removal"
+  If you uploaded it while signed in, delete it from <a class="text-blue-600 hover:underline" href="/account"
+    >your account</a
+  >. Otherwise, email
+  <a class="text-blue-600 hover:underline" href="mailto:privacy@free-flight-db.org?subject=Flight%20removal"
     >privacy@free-flight-db.org</a
   > with the links of the flights you want removed. You don't have to give a reason.
+</p>
+
+<h2 class="mt-8 mb-4 text-xl font-semibold">Do I need an account?</h2>
+
+<p class="my-4 leading-relaxed">
+  No. An account only lists the flights you upload while signed in, so that you can delete them or fix their glider. You
+  sign in with a passkey: there is no email or password.
 </p>
 
 <h2 class="mt-8 mb-4 text-xl font-semibold">What's your privacy policy?</h2>

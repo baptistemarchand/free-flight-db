@@ -38,6 +38,8 @@ export interface IngestOptions {
    * which are parsed here.
    */
   claimedMetadata?: unknown;
+  /** Account to link the flight to: the uploader's, when signed in. */
+  userId?: string | null;
 }
 
 export const DUPLICATE_ERROR = 'This flight is already in the database.';
@@ -108,7 +110,7 @@ export async function ingestIgc(env: IngestEnv, body: ArrayBuffer, opts: IngestO
   };
   // Row first: the primary key is what claims the id, so the R2 put below can't overwrite
   // another flight's file, and a concurrent upload of the same flight loses here.
-  for (let attempt = 1; !(await insertFlight(env.DB, flight)); attempt++) {
+  for (let attempt = 1; !(await insertFlight(env.DB, flight, opts.userId ?? null)); attempt++) {
     const winner = await findByTrackHash(env.DB, track_hash);
     if (winner) return duplicate(winner);
     if (attempt === MAX_ID_ATTEMPTS) throw new Error('Could not find a free flight id');
