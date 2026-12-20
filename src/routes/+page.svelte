@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DataFlow from '$lib/DataFlow.svelte';
   import { formatBytes, formatEpochDate } from '$lib/format';
   import type { PageProps } from './$types';
 
@@ -11,6 +12,10 @@
 <p class="max-w-prose text-2xl text-gray-600 my-16">
   A free, open database of paragliding flights. Upload yours, browse everyone's.
 </p>
+
+<div class="mb-16">
+  <DataFlow />
+</div>
 
 <div class="grid gap-4 sm:grid-cols-2">
   <a class="rounded-lg border border-gray-300 p-5 hover:border-blue-600" href="/browse">
