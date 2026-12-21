@@ -50,6 +50,10 @@
   sign in with a passkey: there is no email or password.
 </p>
 
+<h2 class="mt-8 mb-4 text-xl font-semibold">Will you ever make the data private, or make me pay for accessing it?</h2>
+
+<p class="my-4 leading-relaxed">No. The goal is for donations to pay for the hosting costs.</p>
+
 <h2 class="mt-8 mb-4 text-xl font-semibold">What's your privacy policy?</h2>
 
 <p class="my-4 leading-relaxed">
