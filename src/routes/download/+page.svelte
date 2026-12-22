@@ -9,7 +9,7 @@
 </script>
 
 <svelte:head>
-  <title>Download — Free Flight Database</title>
+  <title>Download - Free Flight Database</title>
 </svelte:head>
 
 <h1 class="mb-4">Download</h1>
@@ -19,7 +19,7 @@
     <a class="rounded-lg border border-gray-300 bg-white px-8 py-6 text-center hover:border-blue-600" href={dump.url}>
       <span class="block text-2xl font-semibold text-blue-600">{zip}</span>
       <span class="mt-1 block text-xs text-gray-500">
-        {Math.round(dump.flight_count / 1000)}k flights · {formatBytes(dump.size_bytes)} · {formatBytes(
+        {dump.flight_count.toLocaleString('en')} flights · {formatBytes(dump.size_bytes)} · {formatBytes(
           dump.uncompressed_bytes,
         )} uncompressed
       </span>
@@ -27,7 +27,8 @@
   </div>
 
   <p class="my-4 leading-relaxed">
-    Last updated on {formatEpochDate(dump.created_at)}, for newer flights, use the API.
+    Last updated on {formatEpochDate(dump.created_at)}. For newer flights, use the
+    <a class="text-blue-600 hover:underline" href="/api">API</a>.
   </p>
 
   <p class="my-4 leading-relaxed">
