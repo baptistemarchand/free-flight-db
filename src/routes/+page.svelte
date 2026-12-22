@@ -7,6 +7,14 @@
   const dump = $derived(data.dump);
 </script>
 
+<svelte:head>
+  <title>Free Flight Database</title>
+  <meta
+    name="description"
+    content="A free, open database of paragliding flights. Upload yours, browse everyone's, or download them all."
+  />
+</svelte:head>
+
 <h1 class="mt-4">Free Flight Database</h1>
 
 <p class="max-w-prose text-2xl text-gray-600 my-16">

@@ -136,7 +136,9 @@
       already published keep it until they are replaced.
     </p>
     <div class="overflow-x-auto">
-      <table class="w-full rounded-lg border border-gray-200 [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap">
+      <table
+        class="flight-table w-full rounded-lg border border-gray-200 [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap"
+      >
         <thead class="bg-gray-50 text-sm">
           <tr class="[&_th]:border-b [&_th]:border-gray-200 [&_th]:p-2 [&_th]:text-left">
             <th>Date</th>
@@ -151,17 +153,17 @@
         <tbody class="[&_td]:border-b [&_td]:border-gray-100 [&_td]:p-2">
           {#each account.flights as f (f.id)}
             <tr class="hover:bg-blue-50">
-              <td><a href={`/flight/${f.id}`}>{f.flight_date}</a></td>
-              <td>{f.pilot_name ?? '—'}</td>
-              <td class="whitespace-normal!">
+              <td class="date"><a class="hover:underline" href={`/flight/${f.id}`}>{f.flight_date}</a></td>
+              <td class="pilot whitespace-normal!">{f.pilot_name ?? '—'}</td>
+              <td class="glider whitespace-normal!">
                 {f.glider_model ? `${f.glider_brand} ${f.glider_model}` : (f.glider_type ?? '—')}
               </td>
-              <td class="text-right">{formatDuration(f.duration_s)}</td>
-              <td class="text-right">{formatDistance(f.distance_xcontest)}</td>
-              <td class="text-sm text-gray-500">
+              <td class="duration text-right">{formatDuration(f.duration_s)}</td>
+              <td class="distance text-right">{formatDistance(f.distance_xcontest)}</td>
+              <td class="status text-sm text-gray-500">
                 {#if f.processed_at == null}Processing{:else if f.suspicious != null}Suspicious{/if}
               </td>
-              <td>
+              <td class="delete text-right">
                 <form
                   method="POST"
                   action="?/deleteFlight"
@@ -219,3 +221,39 @@
     >
   </form>
 {/if}
+
+<style>
+  @media (width < 40rem) {
+    thead {
+      display: none !important;
+    }
+    tbody tr {
+      grid-template-areas:
+        'date duration distance'
+        'pilot status status'
+        'glider glider delete';
+    }
+    .date {
+      grid-area: date;
+    }
+    .pilot {
+      grid-area: pilot;
+    }
+    .glider {
+      grid-area: glider;
+    }
+    .duration {
+      grid-area: duration;
+    }
+    .distance {
+      grid-area: distance;
+    }
+    .status {
+      grid-area: status;
+      text-align: right;
+    }
+    .delete {
+      grid-area: delete;
+    }
+  }
+</style>

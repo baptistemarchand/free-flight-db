@@ -32,6 +32,9 @@
       (areaLat.trim() !== '' && areaLon.trim() !== ''),
   );
 
+  /** Unlike `hasFilter`, about the results shown, not what is typed in the form. */
+  const hasAppliedFilter = $derived(Object.values(data.filters).some(Boolean));
+
   const areaSummary = $derived.by(() => {
     const a = data.filters.area;
     if (!a) return null;
@@ -79,37 +82,52 @@
 </script>
 
 <svelte:head>
-  <title>Browse flights — Free Flight Database</title>
+  <title>Browse flights - Free Flight Database</title>
 </svelte:head>
 
 <h1 class="mb-5">Browse flights</h1>
 
-<form method="GET" class="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 p-4">
-  <label class="flex flex-col gap-1 text-xs text-gray-500">
-    Pilot <input class="rounded-md border border-gray-300 p-1.5" name="pilot" bind:value={pilot} placeholder="name" />
+<form
+  method="GET"
+  class="mb-4 grid grid-cols-2 items-end gap-3 rounded-lg sm:flex sm:flex-wrap border border-gray-200 p-4"
+>
+  <label class="flex min-w-0 flex-col gap-1 text-xs text-gray-500">
+    Pilot <input
+      class="w-full min-w-0 rounded-md border border-gray-300 p-1.5"
+      name="pilot"
+      bind:value={pilot}
+      placeholder="name"
+    />
   </label>
-  <label class="flex flex-col gap-1 text-xs text-gray-500">
+  <label class="flex min-w-0 flex-col gap-1 text-xs text-gray-500">
     Glider <input
-      class="rounded-md border border-gray-300 p-1.5"
+      class="w-full min-w-0 rounded-md border border-gray-300 p-1.5"
       name="glider"
       bind:value={glider}
       placeholder="model"
     />
   </label>
-  <label class="flex flex-col gap-1 text-xs text-gray-500">
-    From <input class="rounded-md border border-gray-300 p-1.5" type="date" name="from" bind:value={from} />
+  <label class="flex min-w-0 flex-col gap-1 text-xs text-gray-500">
+    From <input
+      class="w-full min-w-0 rounded-md border border-gray-300 p-1.5"
+      type="date"
+      name="from"
+      bind:value={from}
+    />
   </label>
-  <label class="flex flex-col gap-1 text-xs text-gray-500">
-    To <input class="rounded-md border border-gray-300 p-1.5" type="date" name="to" bind:value={to} />
+  <label class="flex min-w-0 flex-col gap-1 text-xs text-gray-500">
+    To <input class="w-full min-w-0 rounded-md border border-gray-300 p-1.5" type="date" name="to" bind:value={to} />
   </label>
   <input type="hidden" name="sort" value={data.sort} />
   <input type="hidden" name="dir" value={data.dir} />
-  <button
-    class="rounded-md bg-blue-600 px-4 py-1.5 text-white disabled:cursor-not-allowed disabled:bg-blue-300"
-    type="submit"
-    disabled={!hasFilter}>Search</button
-  >
-  <button class="self-center text-sm text-gray-500" type="button" onclick={clearFilters}>Clear</button>
+  <div class="col-span-2 flex items-center gap-3">
+    <button
+      class="rounded-md bg-blue-600 px-4 py-1.5 text-white disabled:cursor-not-allowed disabled:bg-blue-300"
+      type="submit"
+      disabled={!hasFilter}>Search</button
+    >
+    <button class="text-sm text-gray-500 hover:underline" type="button" onclick={clearFilters}>Clear</button>
+  </div>
   <AreaPicker
     bind:mode={areaMode}
     bind:lat={areaLat}
@@ -119,15 +137,31 @@
   />
 </form>
 
-<p class="text-sm text-gray-500">
+<p class="mb-2 text-sm text-gray-500">
   {data.total} flight{data.total === 1 ? '' : 's'}{#if areaSummary}&ensp;·&ensp;{areaSummary}{/if}
 </p>
 
 {#if data.flights.length === 0}
-  <p>No flights match. <a href="/upload">Upload the first one?</a></p>
+  <p>
+    No flights match.
+    {#if hasAppliedFilter}
+      <a
+        class="hover:underline"
+        href="/browse"
+        onclick={(e) => {
+          e.preventDefault();
+          clearFilters();
+        }}>Clear the filters</a
+      >
+    {:else}
+      <a class="hover:underline" href="/upload">Upload the first one?</a>
+    {/if}
+  </p>
 {:else}
   <div class="overflow-x-auto">
-    <table class="w-full rounded-lg border border-gray-200 [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap">
+    <table
+      class="flight-table row-link w-full rounded-lg border border-gray-200 [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap"
+    >
       <thead class="bg-gray-50 text-sm [&_a]:text-gray-800">
         <tr class="[&_th]:border-b [&_th]:border-gray-200 [&_th]:p-2 [&_th]:text-left">
           <th><a href={sortLink('date')}>Date{sortArrow('date')}</a></th>
@@ -138,18 +172,17 @@
           <th class="text-right!"><a href={sortLink('distance')}>Distance{sortArrow('distance')}</a></th>
           <th class="text-right!"><a href={sortLink('speed')}>Avg speed{sortArrow('speed')}</a></th>
           <th class="text-right!"><a href={sortLink('xcontest')}>Score{sortArrow('xcontest')}</a></th>
-          <th></th>
         </tr>
       </thead>
       <tbody class="[&_td]:border-b [&_td]:border-gray-100 [&_td]:p-2">
         {#each data.flights as f (f.id)}
           <tr class="hover:bg-blue-50">
-            <td>{f.flight_date}</td>
-            <td class="whitespace-normal!">{f.pilot_name ?? '—'}</td>
-            <td class="whitespace-normal!">{f.glider_model ? `${f.glider_brand} ${f.glider_model}` : '—'}</td>
-            <td class="text-right">{formatDuration(f.duration_s)}</td>
-            <td class="text-right">{f.max_altitude != null ? `${f.max_altitude} m` : '—'}</td>
-            <td class="text-right">
+            <td class="date"><a class="hover:underline" href={`/flight/${f.id}`}>{f.flight_date}</a></td>
+            <td class="pilot whitespace-normal!">{f.pilot_name ?? '—'}</td>
+            <td class="glider whitespace-normal!">{f.glider_model ? `${f.glider_brand} ${f.glider_model}` : '—'}</td>
+            <td class="duration text-right">{formatDuration(f.duration_s)}</td>
+            <td class="altitude text-right">{f.max_altitude != null ? `${f.max_altitude} m` : '—'}</td>
+            <td class="distance text-right">
               {#if f.route_xcontest}
                 <span class="rounded px-1.5 py-0.5 {routeClass(f.route_xcontest)}" title={formatRoute(f.route_xcontest)}
                   >{formatDistance(f.distance_xcontest)}</span
@@ -158,9 +191,8 @@
                 {formatDistance(f.distance_xcontest)}
               {/if}
             </td>
-            <td class="text-right">{formatSpeed(f.speed_xcontest)}</td>
-            <td class="text-right">{formatScore(f.score_xcontest)}</td>
-            <td><a href={`/flight/${f.id}`}>view</a></td>
+            <td class="speed text-right">{formatSpeed(f.speed_xcontest)}</td>
+            <td class="score text-right">{formatScore(f.score_xcontest)}</td>
           </tr>
         {/each}
       </tbody>
@@ -175,3 +207,58 @@
     </nav>
   {/if}
 {/if}
+
+<style>
+  @media (width < 40rem) {
+    tbody tr {
+      grid-template-areas:
+        'date duration distance'
+        'pilot altitude speed'
+        'glider glider score';
+    }
+    .date {
+      grid-area: date;
+    }
+    .pilot {
+      grid-area: pilot;
+    }
+    .glider {
+      grid-area: glider;
+    }
+    .duration {
+      grid-area: duration;
+    }
+    .altitude {
+      grid-area: altitude;
+    }
+    .distance {
+      grid-area: distance;
+    }
+    .speed {
+      grid-area: speed;
+    }
+    .score {
+      grid-area: score;
+    }
+    /* The header keeps only its sort links. */
+    thead tr {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 0.9rem;
+      padding: 0.4rem 0.75rem;
+      border-bottom: 1px solid var(--color-gray-200);
+    }
+    thead tr::before {
+      content: 'Sort by';
+      padding: 0.25rem 0;
+      color: var(--color-gray-500);
+    }
+    thead th {
+      padding: 0.25rem 0;
+      border: 0;
+    }
+    thead th:not(:has(a)) {
+      display: none;
+    }
+  }
+</style>

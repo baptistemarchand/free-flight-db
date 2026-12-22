@@ -58,7 +58,9 @@
     return { coords, alt };
   }
 
-  const CHART = { w: 800, h: 220, l: 48, r: 12, t: 12, b: 28 };
+  const CHART = { h: 220, l: 42, r: 18, t: 12, b: 28 };
+  /** Drawn at its real width, not scaled: a phone would shrink the labels along with it. */
+  let chartW = $state(800);
   const MAX_CHART_POINTS = 1500;
 
   /** Round a span up to a "nice" tick step (1/2/5 × 10^n) aiming for ~`n` ticks. */
@@ -84,7 +86,7 @@
     const aStep = niceStep(Math.max(hi - lo, 1), 4);
     const aMin = Math.floor(lo / aStep) * aStep;
     const aMax = Math.max(Math.ceil(hi / aStep) * aStep, aMin + aStep);
-    const x = (t: number) => CHART.l + ((t - t0) / tSpan) * (CHART.w - CHART.l - CHART.r);
+    const x = (t: number) => CHART.l + ((t - t0) / tSpan) * (chartW - CHART.l - CHART.r);
     const y = (a: number) => CHART.t + (1 - (a - aMin) / (aMax - aMin)) * (CHART.h - CHART.t - CHART.b);
     const yTicks: { y: number; label: string }[] = [];
     for (let a = aMin; a <= aMax + 1e-9; a += aStep) yTicks.push({ y: y(a), label: `${a}` });
@@ -110,8 +112,10 @@
     }).formatToParts(new Date((base + t0) * 1000));
     const p = Object.fromEntries(parts.map((x) => [x.type, +x.value]));
     const offset = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - (base + t0);
-    // Tick on round local times: pick the first step (in seconds) giving at most ~7 ticks.
-    const tStep = [300, 600, 900, 1800, 3600, 7200, 10800].find((st) => tSpan / st <= 7) ?? 21600;
+    // Tick on round local times: pick the first step (in seconds) that leaves the
+    // labels room, up to ~7 ticks.
+    const maxTicks = Math.min(7, Math.max(2, Math.floor((chartW - CHART.l - CHART.r) / 60)));
+    const tStep = [300, 600, 900, 1800, 3600, 7200, 10800].find((st) => tSpan / st <= maxTicks) ?? 21600;
     const xTicks: { x: number; label: string }[] = [];
     for (let abs = Math.ceil((base + t0 + offset) / tStep) * tStep - offset; abs <= base + t0 + tSpan; abs += tStep) {
       xTicks.push({ x: x(abs - base), label: fmt.format(new Date(abs * 1000)) });
@@ -188,7 +192,7 @@
 </script>
 
 <svelte:head>
-  <title>Flight {f.flight_date}{f.pilot_name ? ` — ${f.pilot_name}` : ''} — Free Flight Database</title>
+  <title>Flight {f.flight_date}{f.pilot_name ? `, ${f.pilot_name}` : ''} - Free Flight Database</title>
   <!-- Searching a pilot's name on the web should not lead to where they flew. -->
   {#if f.pilot_name && f.pilot_name !== 'Anonymous'}
     <meta name="robots" content="noindex" />
@@ -225,7 +229,7 @@
   {/if}
 
   <table
-    class="w-full max-w-md rounded-lg border border-gray-200 [&_td]:border-b [&_td]:border-gray-100 [&_td]:px-3.5 [&_td]:py-2 [&_th]:w-2/5 [&_th]:border-b [&_th]:border-gray-100 [&_th]:bg-gray-50 [&_th]:px-3.5 [&_th]:py-2 [&_th]:text-left [&_th]:font-medium [&_th]:text-gray-500"
+    class="w-full md:max-w-md rounded-lg border border-gray-200 [&_td]:border-b [&_td]:border-gray-100 [&_td]:px-3.5 [&_td]:py-2 [&_th]:w-2/5 [&_th]:border-b [&_th]:border-gray-100 [&_th]:bg-gray-50 [&_th]:px-3.5 [&_th]:py-2 [&_th]:text-left [&_th]:font-medium [&_th]:text-gray-500"
   >
     <tbody>
       <tr><th>Date</th><td>{f.flight_date}</td></tr>
@@ -252,7 +256,7 @@
         <td>
           {formatDistance(f.distance_xcontest, noScore)}
           {#if f.route_xcontest}
-            <span class="ml-1 rounded px-1.5 py-0.5 text-sm {routeClass(f.route_xcontest)}"
+            <span class="inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-sm {routeClass(f.route_xcontest)}"
               >{formatRoute(f.route_xcontest)}</span
             >
           {/if}
@@ -269,26 +273,28 @@
 {#if chart}
   <figure class="mt-4 rounded-lg border border-gray-200 p-3">
     <figcaption class="mb-1 text-sm font-medium text-gray-500">Altitude (m)</figcaption>
-    <svg
-      viewBox="0 0 {CHART.w} {CHART.h}"
-      class="w-full"
-      role="img"
-      aria-label="Altitude profile of the flight{chart.groundArea ? ', over the ground elevation' : ''}"
-    >
-      {#if chart.groundArea}
-        <path d={chart.groundArea} fill="#d1d5db" />
-      {/if}
-      {#each chart.yTicks as tick (tick.y)}
-        <line x1={CHART.l} x2={CHART.w - CHART.r} y1={tick.y} y2={tick.y} stroke="#e5e7eb" />
-        <text x={CHART.l - 6} y={tick.y} text-anchor="end" dominant-baseline="middle" font-size="11" fill="#6b7280"
-          >{tick.label}</text
-        >
-      {/each}
-      {#each chart.xTicks as tick (tick.x)}
-        <text x={tick.x} y={CHART.h - 8} text-anchor="middle" font-size="11" fill="#6b7280">{tick.label}</text>
-      {/each}
-      <polyline points={chart.path} fill="none" stroke="#2563eb" stroke-width="1.5" stroke-linejoin="round" />
-    </svg>
+    <div bind:clientWidth={chartW}>
+      <svg
+        viewBox="0 0 {chartW} {CHART.h}"
+        class="block w-full"
+        role="img"
+        aria-label="Altitude profile of the flight{chart.groundArea ? ', over the ground elevation' : ''}"
+      >
+        {#if chart.groundArea}
+          <path d={chart.groundArea} fill="#d1d5db" />
+        {/if}
+        {#each chart.yTicks as tick (tick.y)}
+          <line x1={CHART.l} x2={chartW - CHART.r} y1={tick.y} y2={tick.y} stroke="#e5e7eb" />
+          <text x={CHART.l - 6} y={tick.y} text-anchor="end" dominant-baseline="middle" font-size="11" fill="#6b7280"
+            >{tick.label}</text
+          >
+        {/each}
+        {#each chart.xTicks as tick (tick.x)}
+          <text x={tick.x} y={CHART.h - 8} text-anchor="middle" font-size="11" fill="#6b7280">{tick.label}</text>
+        {/each}
+        <polyline points={chart.path} fill="none" stroke="#2563eb" stroke-width="1.5" stroke-linejoin="round" />
+      </svg>
+    </div>
     {#if chart.groundArea}
       <p class="mt-1 text-xs text-gray-500">
         Ground: <a class="hover:underline" href={TERRAIN_ATTRIBUTION_URL}>Mapzen Terrain Tiles</a>

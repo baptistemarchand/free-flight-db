@@ -14,6 +14,9 @@
     return `${k < 10 ? k.toFixed(1).replace(/\.0$/, '') : Math.round(k)}k`;
   }
 
+  /** More bars than this and a phone has no room for their labels. */
+  const MAX_LABELLED = 10;
+
   const maxBest = $derived(Math.max(1, ...stats.bestPerYear.map((y) => y.score)));
 
   // JSON from the snapshot carries no order: rank by what the chart shows.
@@ -25,7 +28,7 @@
 </script>
 
 <svelte:head>
-  <title>Stats · Free Flight Database</title>
+  <title>Stats - Free Flight Database</title>
 </svelte:head>
 
 <h1>Stats</h1>
@@ -95,12 +98,17 @@
 
 <h2>Flights per year</h2>
 <figure>
-  <div class="chart" role="img" aria-label="Bar chart of flights per year">
+  <div
+    class="chart"
+    class:dense={stats.perYear.length > MAX_LABELLED}
+    role="img"
+    aria-label="Bar chart of flights per year"
+  >
     {#each stats.perYear as y (y.year)}
       <div class="col" title="{y.year}: {y.count.toLocaleString('en')} flights">
         <span class="count">{compact(y.count)}</span>
         <div class="bar" class:partial={y.year === partialYear} style:height="{(y.count / maxCount) * 100}%"></div>
-        <span class="year">{y.year.slice(2)}</span>
+        <span class="year">{y.year}</span>
       </div>
     {/each}
   </div>
@@ -110,7 +118,7 @@
 {#if stats.bestPerYear.length > 0}
   <h2>Best score per year</h2>
   <figure>
-    <div class="chart">
+    <div class="chart" class:dense={stats.bestPerYear.length > MAX_LABELLED}>
       {#each stats.bestPerYear as y (y.year)}
         <a
           class="col"
@@ -120,7 +128,7 @@
         >
           <span class="count">{Math.round(y.score)}</span>
           <div class="bar" class:partial={y.year === partialYear} style:height="{(y.score / maxBest) * 100}%"></div>
-          <span class="year">{y.year.slice(2)}</span>
+          <span class="year">{y.year}</span>
         </a>
       {/each}
     </div>
@@ -143,7 +151,7 @@
             <span class="hsub">{g.flights.toLocaleString('en')} {g.flights === 1 ? 'flight' : 'flights'}</span>
           </span>
           <span class="htrack">
-            <span class="hbar" style:width="{(g.median / maxMedian) * 100}%"></span>
+            <span class="hbar" style:width="calc((100% - 4rem) * {g.median / maxMedian})"></span>
             <span class="hvalue">{Math.round(g.median)} pts</span>
           </span>
         </div>
@@ -181,7 +189,7 @@
   .records a {
     display: grid;
     grid-template-columns: 10rem 7rem 1fr;
-    align-items: baseline;
+    align-items: center;
     gap: 0.75rem;
     padding: 0.7rem 1rem;
     color: inherit;
@@ -213,6 +221,10 @@
   .sub {
     color: #555;
     font-size: 0.9rem;
+  }
+  h2 {
+    font-size: 1.25rem;
+    font-weight: 600;
   }
   figure {
     margin: 0;
@@ -296,6 +308,7 @@
     min-width: 0;
   }
   .hbar {
+    flex: none;
     height: 1.1rem;
     background: #0064c8;
     border-radius: 0 3px 3px 0;
@@ -309,16 +322,15 @@
   .hchart + figcaption {
     margin-top: 1rem;
   }
-  /* Too small to read on a phone; the title tooltip still carries the full values. */
   @media (max-width: 600px) {
-    .count,
-    .year {
+    .dense .count,
+    .dense .year {
       display: none;
     }
     .chart {
       gap: 3px;
     }
-    figcaption {
+    .dense + figcaption {
       margin-top: 0.75rem;
     }
     .records a {

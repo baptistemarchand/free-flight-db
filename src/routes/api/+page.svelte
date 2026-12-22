@@ -5,7 +5,7 @@
 </script>
 
 <svelte:head>
-  <title>API — Free Flight Database</title>
+  <title>API - Free Flight Database</title>
 </svelte:head>
 
 <h1 class="mb-4">API</h1>
@@ -135,8 +135,8 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
       >
       <tr
         ><td><code>score_xcontest</code></td><td>number | null</td><td
-          >XC score in points under XContest rules (null until the flight has been scored, which happens periodically,
-          not at upload)</td
+          >XC score in points under XContest rules (null until the flight has been processed, shortly after its upload,
+          and for suspicious flights)</td
         ></tr
       >
       <tr

@@ -129,7 +129,7 @@
   onDestroy(() => map?.remove());
 </script>
 
-<details class="w-full" bind:open>
+<details class="col-span-2 w-full" bind:open>
   <summary class="cursor-pointer text-sm text-gray-600">Area</summary>
   <div class="mt-3 flex flex-col gap-3">
     <p class="text-xs text-gray-500">
@@ -140,7 +140,7 @@
       {/if}
     </p>
     <div bind:this={mapEl} class="h-72 w-full rounded-lg border border-gray-200"></div>
-    <div class="flex flex-wrap items-end gap-3">
+    <div class="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
       <label class="flex flex-col gap-1 text-xs text-gray-500">
         Flights that
         <select class="rounded-md border border-gray-300 p-1.5" name="area" bind:value={mode}>
@@ -151,16 +151,26 @@
       </label>
       <label class="flex flex-col gap-1 text-xs text-gray-500">
         Latitude
-        <input class="w-28 rounded-md border border-gray-300 p-1.5" name="lat" inputmode="decimal" bind:value={lat} />
+        <input
+          class="w-full rounded-md sm:w-28 border border-gray-300 p-1.5"
+          name="lat"
+          inputmode="decimal"
+          bind:value={lat}
+        />
       </label>
       <label class="flex flex-col gap-1 text-xs text-gray-500">
         Longitude
-        <input class="w-28 rounded-md border border-gray-300 p-1.5" name="lon" inputmode="decimal" bind:value={lon} />
+        <input
+          class="w-full rounded-md sm:w-28 border border-gray-300 p-1.5"
+          name="lon"
+          inputmode="decimal"
+          bind:value={lon}
+        />
       </label>
       <label class="flex flex-col gap-1 text-xs text-gray-500" class:opacity-50={isSquare}>
         Radius (km)
         <input
-          class="w-20 rounded-md border border-gray-300 p-1.5"
+          class="w-full rounded-md sm:w-20 border border-gray-300 p-1.5"
           type="number"
           name="r"
           min={MIN_RADIUS_KM}

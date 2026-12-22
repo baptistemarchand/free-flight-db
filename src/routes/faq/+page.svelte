@@ -1,5 +1,5 @@
 <svelte:head>
-  <title>FAQ — Free Flight Database</title>
+  <title>FAQ - Free Flight Database</title>
 </svelte:head>
 
 <h1 class="mb-4">FAQ</h1>
@@ -63,7 +63,7 @@
 <h2 class="mt-8 mb-4 text-xl font-semibold">Is this website open source?</h2>
 
 <p class="my-4 leading-relaxed">
-  Yes : <a class="text-blue-600 hover:underline" href="https://github.com/baptistemarchand/free-flight-db"
+  Yes: <a class="text-blue-600 hover:underline" href="https://github.com/baptistemarchand/free-flight-db"
     >github.com/baptistemarchand/free-flight-db</a
   >.
 </p>

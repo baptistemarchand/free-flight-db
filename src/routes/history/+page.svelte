@@ -15,7 +15,7 @@
 </script>
 
 <svelte:head>
-  <title>History · Free Flight Database</title>
+  <title>History - Free Flight Database</title>
   <meta name="robots" content="noindex" />
 </svelte:head>
 

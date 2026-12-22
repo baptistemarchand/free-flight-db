@@ -26,7 +26,7 @@
 </script>
 
 <svelte:head>
-  <title>Suspicious flights · Free Flight Database</title>
+  <title>Suspicious flights - Free Flight Database</title>
   <meta name="robots" content="noindex" />
 </svelte:head>
 
@@ -63,7 +63,9 @@
   <p class="text-gray-500">No suspicious flights.</p>
 {:else}
   <div class="overflow-x-auto">
-    <table class="w-full rounded-lg border border-gray-200 [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap">
+    <table
+      class="flight-table row-link w-full rounded-lg border border-gray-200 [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap"
+    >
       <thead class="bg-gray-50 text-sm">
         <tr class="[&_th]:border-b [&_th]:border-gray-200 [&_th]:p-2 [&_th]:text-left">
           <th>Date</th>
@@ -73,29 +75,69 @@
           <th class="text-right!">Max alt</th>
           <th>Reasons</th>
           <th class="text-right!" title="Visitor reports">Reports</th>
-          <th></th>
         </tr>
       </thead>
       <tbody class="[&_td]:border-b [&_td]:border-gray-100 [&_td]:p-2">
         {#each shown as f (f.id)}
           <tr class="hover:bg-blue-50">
-            <td>{f.flight_date}</td>
-            <td class="whitespace-normal!">{f.pilot_name ?? '—'}</td>
-            <td class="whitespace-normal!">{f.glider_type ?? '—'}</td>
-            <td class="text-right">{formatDuration(f.duration_s)}</td>
-            <td class="text-right">{f.max_altitude != null ? `${f.max_altitude} m` : '—'}</td>
-            <td class="whitespace-normal! text-xs">
+            <td class="date"><a class="hover:underline" href={`/flight/${f.id}`}>{f.flight_date}</a></td>
+            <td class="pilot whitespace-normal!">{f.pilot_name ?? '—'}</td>
+            <td class="glider whitespace-normal!">{f.glider_type ?? '—'}</td>
+            <td class="duration text-right">{formatDuration(f.duration_s)}</td>
+            <td class="altitude text-right">{f.max_altitude != null ? `${f.max_altitude} m` : '—'}</td>
+            <td class="reasons whitespace-normal! text-xs">
               {#each reasonsOf(f.suspicious) as k (k)}
                 <span class="mr-1 inline-block rounded bg-amber-100 px-1.5 py-0.5" title={SUSPICIOUS_LABELS[k]}
                   >{k}</span
                 >
               {/each}
             </td>
-            <td class="text-right">{f.suspicious_report_count ?? ''}</td>
-            <td><a href={`/flight/${f.id}`}>view</a></td>
+            <td class="reports text-right">
+              {#if f.suspicious_report_count != null}
+                {f.suspicious_report_count}<span class="sm:hidden"
+                  >{f.suspicious_report_count === 1 ? ' report' : ' reports'}</span
+                >
+              {/if}
+            </td>
           </tr>
         {/each}
       </tbody>
     </table>
   </div>
 {/if}
+
+<style>
+  @media (width < 40rem) {
+    thead {
+      display: none !important;
+    }
+    tbody tr {
+      grid-template-areas:
+        'date duration altitude'
+        'pilot pilot reports'
+        'glider reasons reasons';
+    }
+    .date {
+      grid-area: date;
+    }
+    .pilot {
+      grid-area: pilot;
+    }
+    .glider {
+      grid-area: glider;
+    }
+    .duration {
+      grid-area: duration;
+    }
+    .altitude {
+      grid-area: altitude;
+    }
+    .reasons {
+      grid-area: reasons;
+      text-align: right;
+    }
+    .reports {
+      grid-area: reports;
+    }
+  }
+</style>
