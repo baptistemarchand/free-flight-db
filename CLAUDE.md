@@ -111,10 +111,29 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
 - **Removals are asked for by email**, as `/privacy` and `/faq` say, or done by the owner on
   `/account` for flights uploaded while signed in (accounts, below). Keep `/privacy` and
   `docs/gdpr.md` in sync with what the code does.
-- **Accounts are optional and passkey-only** (migration 0025, `src/lib/auth.ts`). No name,
-  email or password is stored: `users` is an id and a day, `passkeys` their public keys
-  (SPKI from the browser's `getPublicKey()`, so the server decodes no CBOR), `sessions` the
-  SHA-256 of cookie tokens. No dependency: WebCrypto verifies ES256, EdDSA and RS256.
+- **Accounts are optional, by email and password** (migrations 0025 and 0027, `src/lib/auth.ts`).
+  They were passkey-only at first; password manager extensions made that unreliable. `users` holds
+  the address and a scrypt hash, `sessions` and `email_tokens` the SHA-256 of their tokens.
+  - **The password is chosen after clicking the emailed link**, never at sign-up: otherwise
+    someone could sign up with another person's address and know the password of the account that
+    person then confirms. A sign-up and a forgotten password are the same flow (`/account/link`,
+    then `/account/password`), and only the email says which one it was.
+  - **Pages never tell whether an address has an account**: same answer on `/account/link`, same
+    message and same scrypt work for a wrong password and an unknown address.
+  - **Links are single-use** (`takeEmailToken` deletes with `RETURNING`) and only a POST uses them
+    up, since mail scanners open links. A new password closes every session.
+  - **Changing the address** needs the current password, then a link opened while signed in to that
+    same account, else a tricked click would attach an address to a stranger's account.
+  - **Emails are sent by workers/processor** (`Mailer`, a named entry point behind the app's
+    `MAILER` service binding), because Pages has no email binding. Never expose it through
+    `fetch`: it would be an open relay. In `vite dev` emails are printed in the terminal. The
+    processor must be deployed before the app, and the domain enabled once
+    (`wrangler email sending enable`).
+  - **`rate_limits` counts sign-ins and emails** per address and per IP, under hashed keys. Pages
+    has no rate limit binding either.
+  - scrypt runs at N=2^14, r=8, p=5: 16 MB each, because an isolate has 128 MB for all its requests.
+  - Accounts from before 0027 have a NULL email and can't sign in. `passkeys` and
+    `webauthn_challenges` are unused and can be dropped once those accounts are dealt with.
   - **`flights.user_id` never leaves the server** but to its owner: it links an anonymous
     flight to a person. It is not in `Flight`/`FLIGHT_COLUMNS`, so not in the API or the
     zip, and **nothing selects `*` or `f.*` from flights**: `getFlight` and `searchFlights`
@@ -123,11 +142,6 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
   - **Only flights uploaded while signed in are linked**, by the INSERT itself
     (`insertFlight`'s `userId`), so a refused insert links nothing. No claiming later: a
     published file proves nothing, anyone can download it. Older flights: email.
-  - **Challenges are single-use D1 rows** (`takeChallenge` deletes with `RETURNING`), and a
-    registration's challenge carries the account id: the client never picks which account a
-    passkey joins. User verification is required, since the passkey is the only factor.
-    Attestation is `none`. The rpId is the request's host name, so a passkey made on one host
-    doesn't work on another (a `*.pages.dev` preview).
   - **An owner's deletion cleans what an email removal does** (`deleteUserFlights`), in
     this order: the `flight_cells` squares, found by parsing the file the way the processor
     does (the table has no index on `flight_id`); the R2 file; the row and its `history`
@@ -136,7 +150,7 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
     costs a file read and a parse: "delete all" posts again while `more` is true. The zips
     online keep them until the next `dump:build`, which `/privacy` says.
   - **Deleting an account unlinks its flights** (`ON DELETE SET NULL`, D1 enforces foreign
-    keys) and leaves them online. A pilot's last passkey can't be removed on its own.
+    keys) and leaves them online.
   - **Changing a glider rewrites `glider_alias_id` only** (`setFlightGlider`), pointing at the
     alias of the curated glider's first key. `glider_type` stays the file's. Processed flights
     only: the processor sets the link from the file and would undo the choice.
@@ -490,8 +504,8 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
 - `src/lib/igc.ts` — parse/validate/extract; re-exports `src/lib/anonymize.ts`.
 - `src/lib/anonymize.ts` — `anonymizeIgc`, the stored bytes of anonymous uploads.
 - `src/lib/flight-id.ts` — `newFlightId`, `trackKey` (what `track_hash` hashes), `FLIGHT_ID_RE`.
-- `src/lib/auth.ts` — WebAuthn verification and sessions, Worker side; `src/lib/passkey.ts` is
-  the browser side, `src/routes/account/passkey/[step]` the endpoints between them.
+- `src/lib/auth.ts` — passwords, sessions and attempt limits; `src/lib/mail.ts` — the emails and
+  their links.
 - `src/lib/account.ts` — `deleteUserFlights`, an owner deleting flights (R2 and D1).
 - `src/lib/gzip.ts` — `gzip`, `isGzip`, `gunzipCapped`, shared by Worker and browser.
 - `src/lib/db.ts` — all D1 queries. `searchFlights` sort is whitelisted via
@@ -543,8 +557,9 @@ Read` on the token (`scripts/import.env`) — without that scope it silently ret
 
 ## Known gaps
 
-No rate limiting / WAF on upload yet (noted in README as production TODO). Same for the
-passkey endpoints: anyone can make `webauthn_challenges` rows, swept when they expire.
+No rate limiting / WAF on upload yet (noted in README as production TODO). Account emails are
+limited per address and per IP, not overall: a distributed sender could still use up the
+account's email quota.
 
 Crawler cost control is only half done. `static/robots.txt` disallows `/browse?` (the
 faceted URLs — every sort/dir/page/filter combination is a distinct URL running its own

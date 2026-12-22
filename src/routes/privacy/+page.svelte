@@ -76,13 +76,17 @@
     from accounts, without saying which flights or which account.
   </li>
   <li>
-    <strong>Accounts, if you create one.</strong> The public key of each passkey, the day the account was created, and which
-    flights you uploaded while signed in. No name, email or password. Nobody but you can see which account uploaded a flight.
+    <strong>Accounts, if you create one.</strong> Your email address, your password in a scrambled form (a hash) that we can't
+    read back, the day the account was created, and which flights you uploaded while signed in. The address links you to those
+    flights, even the anonymous ones, but only we can make that link: it is never published. We write to it only to confirm
+    it, to let you choose a password, or to tell you that it was changed.
   </li>
   <li>
     <strong>Visits.</strong> There are no ads or analytics. If you sign in, a cookie keeps you signed in: the account can't
     work without it, so we don't ask for consent. Our host receives your IP address and browser details to deliver the pages
-    and block attacks. We don't store them with the flights.
+    and block attacks. We don't store them with the flights. When someone signs in or asks for a link by email, we keep a
+    hash of the IP address and of the email address, to limit repeated attempts. It expires within an hour, and is deleted
+    at the next attempt by anyone.
   </li>
 </ul>
 
@@ -119,11 +123,9 @@
     is responsible for following data protection law themselves.
   </li>
   <li>
-    <strong>Cloudflare</strong> (United States) hosts the site, the files and the database. Transfers outside the
-    European Union rely on the EU-U.S. Data Privacy Framework and standard contractual clauses. {@render link(
-      'https://www.cloudflare.com/privacypolicy/',
-      'Privacy policy',
-    )}.
+    <strong>Cloudflare</strong> (United States) hosts the site, the files and the database, and sends the emails of
+    accounts. Transfers outside the European Union rely on the EU-U.S. Data Privacy Framework and standard contractual
+    clauses. {@render link('https://www.cloudflare.com/privacypolicy/', 'Privacy policy')}.
   </li>
   <li>
     <strong>OpenStreetMap Foundation</strong> (United Kingdom) provides the map on flight pages, and on the browse page
@@ -138,8 +140,9 @@
 {@render title('How long')}
 {#snippet howLong()}
   Flights stay for as long as the site exists, because a research dataset is useful over the long term, or until you ask
-  for their removal. An account stays until you delete it, and a sign-in lasts a year. Deleting an account leaves its
-  flights online, linked to no account.
+  for their removal. An account stays until you delete it, and a sign-in lasts a year. Deleting an account erases its
+  email address and leaves its flights online, linked to no account. Database backups keep the address for up to 30 more
+  days.
 {/snippet}
 {@render p(howLong)}
 
@@ -156,4 +159,4 @@
 {/snippet}
 {@render p(auto)}
 
-<p class="mt-8 text-sm text-gray-500">Last updated on 2026-12-20.</p>
+<p class="mt-8 text-sm text-gray-500">Last updated on 2026-12-22.</p>

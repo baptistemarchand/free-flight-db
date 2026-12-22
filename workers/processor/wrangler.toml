@@ -18,6 +18,12 @@ migrations_dir = "../../migrations"
 binding = "BUCKET"
 bucket_name = "open-igc"
 
+# Emails of accounts (Mailer in src/index.ts). The domain must be enabled once:
+# npx wrangler email sending enable free-flight-db.org
+[[send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["noreply@free-flight-db.org"]
+
 [limits]
 # Per invocation, so per batch. The solver has no budget: a flight that hits this is
 # killed and retried, then left unscored (MAX_SCORE_ATTEMPTS in src/index.ts).

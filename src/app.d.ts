@@ -18,6 +18,8 @@ declare global {
         BUCKET: R2Bucket;
         /** Producer side of the flight-processing queue; workers/processor consumes it. */
         FLIGHT_QUEUE: Queue<ProcessMessage>;
+        /** Sends emails: the `Mailer` entry point of workers/processor. Unused in `vite dev` (src/lib/mail.ts). */
+        MAILER: { send(message: { to: string; subject: string; text: string }): Promise<void> };
         /** Public base URL of the R2 bucket, e.g. "https://files.example.org". Empty in dev. */
         R2_PUBLIC_URL?: string;
       };

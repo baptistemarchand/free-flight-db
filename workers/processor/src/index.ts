@@ -8,7 +8,10 @@
  * `processed_at IS NULL` is the source of truth, not the queue: a send can fail after
  * the upload succeeded, and messages that exhaust their retries go to a dead-letter
  * queue nobody reads. The cron sweep re-enqueues whatever is still unprocessed.
+ *
+ * It also sends the app's emails (`Mailer`), which Pages has no binding for.
  */
+import { WorkerEntrypoint } from 'cloudflare:workers';
 import IGCParser from 'igc-parser';
 import { FLIGHT_ID_RE } from '../../../src/lib/flight-id.ts';
 import { gliderKey, resolveGliderSql } from '../../../src/lib/glider.ts';
@@ -29,6 +32,7 @@ interface Env {
   DB: D1Database;
   BUCKET: R2Bucket;
   FLIGHT_QUEUE: Queue<ProcessMessage>;
+  EMAIL: SendEmail;
 }
 
 /** Same cap as MAX_FILE_BYTES in src/lib/upload.ts: the inflated file never exceeds it. */
@@ -175,6 +179,19 @@ async function processFlight(env: Env, id: string, attempt: number): Promise<voi
     // row once per refresh, not once per flight.
     env.DB.prepare("UPDATE meta SET value = 1 WHERE key = 'stats_dirty' AND value = 0"),
   ]);
+}
+
+/**
+ * Called by the app through its MAILER service binding (src/lib/mail.ts). A named entry
+ * point, never a `fetch` handler: that one would be public, and an open mail relay.
+ */
+export class Mailer extends WorkerEntrypoint<Env> {
+  async send(message: { to: string; subject: string; text: string }): Promise<void> {
+    await this.env.EMAIL.send({
+      from: { email: 'noreply@free-flight-db.org', name: 'Free Flight Database' },
+      ...message,
+    });
+  }
 }
 
 export default {

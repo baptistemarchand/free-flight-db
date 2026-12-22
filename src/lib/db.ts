@@ -630,117 +630,122 @@ export async function searchFlights(db: D1Database, p: SearchParams): Promise<Se
   return { flights: (results ?? []).map(coarsenTimes), total };
 }
 
-// Accounts (migration 0025). The WebAuthn and session logic is in src/lib/auth.ts.
-
-/** How long a WebAuthn challenge can be answered. */
-const CHALLENGE_TTL_S = 5 * 60;
-
-/** Store a challenge for a sign-in (`userId` null) or for a new passkey of `userId`. */
-export async function createChallenge(
-  db: D1Database,
-  challenge: string,
-  userId: string | null,
-  now: number,
-): Promise<void> {
-  // Answered challenges are deleted when used. This sweeps the abandoned ones.
-  await db.batch([
-    db.prepare('DELETE FROM webauthn_challenges WHERE expires_at < ?').bind(now),
-    db
-      .prepare('INSERT INTO webauthn_challenges (challenge, user_id, expires_at) VALUES (?, ?, ?)')
-      .bind(challenge, userId, now + CHALLENGE_TTL_S),
-  ]);
-}
-
-/**
- * Consume a challenge. Null when it is unknown, expired or already used: the DELETE is
- * what makes each one single-use, even under two concurrent answers.
- */
-export async function takeChallenge(
-  db: D1Database,
-  challenge: string,
-  now: number,
-): Promise<{ user_id: string | null } | null> {
-  return db
-    .prepare('DELETE FROM webauthn_challenges WHERE challenge = ? AND expires_at >= ? RETURNING user_id')
-    .bind(challenge, now)
-    .first<{ user_id: string | null }>();
-}
+// Accounts (migrations 0025 and 0027). The password and session logic is in src/lib/auth.ts.
 
 export interface User {
   id: string;
   created_at: number;
+  /** NULL, like the hash, for an account from before migration 0027. */
+  email: string | null;
+  password_hash: string | null;
 }
 
 export async function getUser(db: D1Database, id: string): Promise<User | null> {
-  return db.prepare('SELECT id, created_at FROM users WHERE id = ?').bind(id).first<User>();
+  return db.prepare('SELECT id, created_at, email, password_hash FROM users WHERE id = ?').bind(id).first<User>();
 }
 
-/** Delete an account: its passkeys and sessions go with it, its flights stay online, unlinked. */
+export async function getUserByEmail(db: D1Database, email: string): Promise<User | null> {
+  return db.prepare('SELECT id, created_at, email, password_hash FROM users WHERE email = ?').bind(email).first<User>();
+}
+
+/** Delete an account: its sessions and links go with it, its flights stay online, unlinked. */
 export async function deleteUser(db: D1Database, id: string): Promise<void> {
-  await db.prepare('DELETE FROM users WHERE id = ?').bind(id).run();
+  await db.batch([
+    // Password links name an address, not an account: no foreign key removes them.
+    db.prepare('DELETE FROM email_tokens WHERE email = (SELECT email FROM users WHERE id = ?)').bind(id),
+    db.prepare('DELETE FROM users WHERE id = ?').bind(id),
+  ]);
 }
 
-export interface StoredPasskey {
-  id: string;
-  user_id: string;
-  /** SubjectPublicKeyInfo. D1 returns a BLOB as an array of bytes. */
-  public_key: ArrayBuffer | number[];
-  algorithm: number;
+/** Set a password and close every session: whoever knew the old one is signed out. */
+export async function setPassword(db: D1Database, userId: string, passwordHash: string): Promise<void> {
+  await db.batch([
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(passwordHash, userId),
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM email_tokens WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM email_tokens WHERE email = (SELECT email FROM users WHERE id = ?)').bind(userId),
+  ]);
 }
 
-export async function getPasskey(db: D1Database, id: string): Promise<StoredPasskey | null> {
-  return db
-    .prepare('SELECT id, user_id, public_key, algorithm FROM passkeys WHERE id = ?')
-    .bind(id)
-    .first<StoredPasskey>();
-}
-
-/**
- * Store a verified passkey, creating its account first when `newUser`. False when the
- * credential id is already registered.
- */
-export async function addPasskey(
+/** False when the address already has an account. */
+export async function createUser(
   db: D1Database,
-  p: { id: string; user_id: string; public_key: Uint8Array; algorithm: number },
-  newUser: boolean,
+  u: { id: string; email: string; passwordHash: string },
   now: number,
 ): Promise<boolean> {
-  const insertPasskey = db
-    .prepare(
-      `INSERT INTO passkeys (id, user_id, public_key, algorithm, created_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT DO NOTHING`,
-    )
-    .bind(p.id, p.user_id, p.public_key, p.algorithm, now);
-  const results = await db.batch([
-    ...(newUser ? [db.prepare('INSERT INTO users (id, created_at) VALUES (?, ?)').bind(p.user_id, now)] : []),
-    insertPasskey,
-  ]);
-  return results[results.length - 1].meta.changes > 0;
-}
-
-export interface PasskeySummary {
-  id: string;
-  created_at: number;
-}
-
-export async function listPasskeys(db: D1Database, userId: string): Promise<PasskeySummary[]> {
-  const { results } = await db
-    .prepare('SELECT id, created_at FROM passkeys WHERE user_id = ? ORDER BY created_at')
-    .bind(userId)
-    .all<PasskeySummary>();
-  return results;
-}
-
-/** Remove a passkey, never the account's last one: that would lock its owner out. */
-export async function deletePasskey(db: D1Database, userId: string, id: string): Promise<boolean> {
   const res = await db
-    .prepare(
-      `DELETE FROM passkeys WHERE id = ?1 AND user_id = ?2
-         AND (SELECT COUNT(*) FROM passkeys WHERE user_id = ?2) > 1`,
-    )
-    .bind(id, userId)
+    .prepare('INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING')
+    .bind(u.id, u.email, u.passwordHash, now)
     .run();
   return res.meta.changes > 0;
+}
+
+/** False when the address already has an account. */
+export async function setUserEmail(db: D1Database, userId: string, email: string): Promise<boolean> {
+  const res = await db.prepare('UPDATE OR IGNORE users SET email = ? WHERE id = ?').bind(email, userId).run();
+  return res.meta.changes > 0;
+}
+
+export interface EmailToken {
+  email: string;
+  user_id: string | null;
+}
+
+type EmailTokenKind = 'password' | 'email';
+
+/** Store the token of an emailed link, sweeping the expired ones. */
+export async function createEmailToken(
+  db: D1Database,
+  t: { tokenHash: string; kind: EmailTokenKind; email: string; userId: string | null },
+  now: number,
+  expiresAt: number,
+): Promise<void> {
+  await db.batch([
+    db.prepare('DELETE FROM email_tokens WHERE expires_at <= ?').bind(now),
+    db
+      .prepare('INSERT INTO email_tokens (token_hash, kind, email, user_id, expires_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(t.tokenHash, t.kind, t.email, t.userId, expiresAt),
+  ]);
+}
+
+/** Look at a token without using it up: mail scanners open links before people do. */
+export async function findEmailToken(
+  db: D1Database,
+  tokenHash: string,
+  kind: EmailTokenKind,
+  now: number,
+): Promise<EmailToken | null> {
+  return db
+    .prepare('SELECT email, user_id FROM email_tokens WHERE token_hash = ? AND kind = ? AND expires_at > ?')
+    .bind(tokenHash, kind, now)
+    .first<EmailToken>();
+}
+
+/** Consume a token: the DELETE is what makes it single-use, even under two concurrent posts. */
+export async function takeEmailToken(
+  db: D1Database,
+  tokenHash: string,
+  kind: EmailTokenKind,
+  now: number,
+): Promise<EmailToken | null> {
+  return db
+    .prepare('DELETE FROM email_tokens WHERE token_hash = ? AND kind = ? AND expires_at > ? RETURNING email, user_id')
+    .bind(tokenHash, kind, now)
+    .first<EmailToken>();
+}
+
+/** Count one attempt and return the total in the current window, sweeping the ended ones. */
+export async function hitRateLimit(db: D1Database, key: string, windowS: number, now: number): Promise<number> {
+  const [, hit] = await db.batch<{ count: number }>([
+    db.prepare('DELETE FROM rate_limits WHERE expires_at <= ?').bind(now),
+    db
+      .prepare(
+        `INSERT INTO rate_limits (key, count, expires_at) VALUES (?, 1, ?)
+         ON CONFLICT (key) DO UPDATE SET count = count + 1 RETURNING count`,
+      )
+      .bind(key, now + windowS),
+  ]);
+  return hit.results[0].count;
 }
 
 /** Open a session, sweeping the account's expired ones. */

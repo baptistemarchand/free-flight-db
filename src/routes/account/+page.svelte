@@ -1,32 +1,11 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { enhance } from '$app/forms';
   import type { SubmitFunction } from '@sveltejs/kit';
-  import { invalidateAll } from '$app/navigation';
   import type { PageProps } from './$types';
   import { formatDistance, formatDuration, formatEpochDate } from '$lib/format';
-  import { passkeysSupported, registerPasskey, signInWithPasskey } from '$lib/passkey';
 
   let { data, form }: PageProps = $props();
   const account = $derived(data.account);
-
-  let busy = $state(false);
-  let message = $state('');
-  let supported = $state(true);
-  onMount(() => (supported = passkeysSupported()));
-
-  async function run(task: () => Promise<void>) {
-    busy = true;
-    message = '';
-    try {
-      await task();
-      await invalidateAll();
-    } catch (e) {
-      message = (e as Error).message;
-    } finally {
-      busy = false;
-    }
-  }
 
   /** Native confirmation before a destructive form posts. */
   function confirmSubmit(text: string) {
@@ -73,8 +52,23 @@
   <meta name="robots" content="noindex" />
 </svelte:head>
 
+{#snippet field(label: string, name: string, type: string, autocomplete: AutoFill, value = '')}
+  <label class="block">
+    <span class="mb-1 block text-sm text-gray-700">{label}</span>
+    <input
+      class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2"
+      {type}
+      {name}
+      {autocomplete}
+      {value}
+      minlength={autocomplete === 'new-password' ? 10 : undefined}
+      maxlength={type === 'password' ? 200 : undefined}
+      required
+    />
+  </label>
+{/snippet}
+
 {#snippet errors()}
-  {#if message}<p class="my-3 text-sm text-red-600" role="alert">{message}</p>{/if}
   {#if form?.error}<p class="my-3 text-sm text-red-600" role="alert">{form.error}</p>{/if}
 {/snippet}
 
@@ -86,40 +80,36 @@
       glider. Nobody else can see which account uploaded a flight, and anonymous flights stay anonymous.
     </p>
     <p>
-      There is no email or password: you sign in with a <strong>passkey</strong>, which your phone, computer or password
-      manager keeps and unlocks with your fingerprint, face or screen lock. We only store its public key.
+      Flights uploaded before you had an account, or while signed out, can't be added to it. To remove one of those,
+      <a class="text-blue-600 hover:underline" href="/privacy#removal">write to us</a>.
     </p>
-    <ul class="list-disc pl-5">
-      <li>Flights uploaded before you had an account, or while signed out, can't be added to it.</li>
-      <li>
-        If you lose every passkey of your account, the account is lost. Its flights stay online, and you can still
-        <a class="text-blue-600 hover:underline" href="/privacy#removal">ask for their removal</a>. Adding a second
-        passkey, on another device, avoids that.
-      </li>
-    </ul>
   </div>
 
-  {#if supported}
-    <div class="mt-6 flex flex-wrap gap-3">
-      <button
-        class="rounded-lg bg-blue-600 px-5 py-2 text-white disabled:opacity-50"
-        disabled={busy}
-        onclick={() => run(registerPasskey)}>Create an account</button
-      >
-      <button
-        class="rounded-lg border border-gray-300 bg-white px-5 py-2 disabled:opacity-50"
-        disabled={busy}
-        onclick={() => run(signInWithPasskey)}>Sign in</button
-      >
+  <h2 class="mt-8 mb-3 text-xl font-semibold">Sign in</h2>
+  <form method="POST" action="?/login" class="max-w-sm space-y-4" use:enhance>
+    {@render field('Email', 'email', 'email', 'username', form && 'email' in form ? String(form.email) : '')}
+    {@render field('Password', 'password', 'password', 'current-password')}
+    {@render errors()}
+    <div class="flex flex-wrap items-center gap-4">
+      <button class="rounded-lg bg-blue-600 px-5 py-2 text-white">Sign in</button>
+      <a class="text-sm text-blue-600 hover:underline" href="/account/link?reset">Forgot your password?</a>
     </div>
-  {:else}
-    <p class="mt-6 text-sm text-red-600">This browser doesn't support passkeys.</p>
-  {/if}
-  {@render errors()}
+  </form>
+  <p class="mt-6">
+    No account yet? <a class="text-blue-600 hover:underline" href="/account/link">Create one</a>
+  </p>
 {:else}
   <h1 class="mb-1">Your account</h1>
-  <p class="mb-6 text-sm text-gray-500">Created on {formatEpochDate(account.createdAt)}</p>
+  <p class="mb-6 text-sm text-gray-500">
+    {account.email ? `${account.email}, created` : 'Created'} on {formatEpochDate(account.createdAt)}
+  </p>
   {@render errors()}
+  {#if form?.passwordChanged}<p class="my-3 text-sm text-gray-700" role="status">
+      Password changed. Other browsers were signed out.
+    </p>{/if}
+  {#if form?.emailSentTo}<p class="my-3 text-sm text-gray-700" role="status">
+      We sent a link to {form.emailSentTo}. Open it in this browser within an hour.
+    </p>{/if}
   {#if form?.deleted}<p class="my-3 text-sm text-gray-700" role="status">
       {form.deleted} flight{form.deleted > 1 ? 's' : ''} deleted.
     </p>{/if}
@@ -194,32 +184,20 @@
     </form>
   {/if}
 
-  <h2 class="mt-10 mb-3 text-xl font-semibold">Passkeys</h2>
-  <p class="mb-3 max-w-prose text-sm text-gray-600">
-    Add a passkey on each device or password manager you use, so that losing one doesn't lose the account.
-  </p>
-  <ul class="mb-4 space-y-1">
-    {#each account.passkeys as p, i (p.id)}
-      <li class="flex items-center gap-3">
-        <span>Passkey {i + 1}, added on {formatEpochDate(p.created_at)}</span>
-        {#if account.passkeys.length > 1}
-          <form
-            method="POST"
-            action="?/deletePasskey"
-            use:enhance={confirmEnhance('Remove this passkey? It will no longer sign in to this account.')}
-          >
-            <input type="hidden" name="id" value={p.id} />
-            <button class="text-sm text-red-600 hover:underline">Remove</button>
-          </form>
-        {/if}
-      </li>
-    {/each}
-  </ul>
-  <button
-    class="rounded-lg border border-gray-300 bg-white px-4 py-1.5 text-sm disabled:opacity-50"
-    disabled={busy || !supported}
-    onclick={() => run(registerPasskey)}>Add a passkey</button
-  >
+  <h2 class="mt-10 mb-3 text-xl font-semibold">Password</h2>
+  <form method="POST" action="?/changePassword" class="max-w-sm space-y-4" use:enhance>
+    {@render field('Current password', 'current', 'password', 'current-password')}
+    {@render field('New password, at least 10 characters', 'password', 'password', 'new-password')}
+    <button class="rounded-lg border border-gray-300 bg-white px-4 py-1.5 text-sm">Change the password</button>
+  </form>
+
+  <h2 class="mt-10 mb-3 text-xl font-semibold">Email</h2>
+  <p class="mb-3 max-w-prose text-sm text-gray-600">We'll send a link to the new address to confirm it.</p>
+  <form method="POST" action="?/changeEmail" class="max-w-sm space-y-4" use:enhance>
+    {@render field('New email', 'email', 'email', 'email')}
+    {@render field('Current password', 'current', 'password', 'current-password')}
+    <button class="rounded-lg border border-gray-300 bg-white px-4 py-1.5 text-sm">Change the email</button>
+  </form>
 
   <h2 class="mt-10 mb-3 text-xl font-semibold">Sign out</h2>
   <form method="POST" action="?/logout">
@@ -228,8 +206,8 @@
 
   <h2 class="mt-10 mb-3 text-xl font-semibold">Delete the account</h2>
   <p class="mb-3 max-w-prose text-sm text-gray-600">
-    This deletes the account and its passkeys. Its flights stay online, linked to no account: delete them first if you
-    want them gone.
+    This deletes the account, its email address and its password. Its flights stay online, linked to no account: delete
+    them first if you want them gone.
   </p>
   <form
     method="POST"

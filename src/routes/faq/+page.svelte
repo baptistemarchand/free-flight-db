@@ -46,8 +46,8 @@
 <h2 class="mt-8 mb-4 text-xl font-semibold">Do I need an account?</h2>
 
 <p class="my-4 leading-relaxed">
-  No. An account only lists the flights you upload while signed in, so that you can delete them or fix their glider. You
-  sign in with a passkey: there is no email or password.
+  No. An account only lists the flights you upload while signed in, so that you can delete them or fix their glider. It
+  takes an email address and a password, and the address is never published.
 </p>
 
 <h2 class="mt-8 mb-4 text-xl font-semibold">Will you ever make the data private, or make me pay for accessing it?</h2>

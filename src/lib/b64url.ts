@@ -1,4 +1,4 @@
-/** Base64url without padding, the encoding WebAuthn uses for ids. Shared by the Worker and the browser. */
+/** Base64url without padding, for tokens and password hashes. */
 export function b64url(bytes: ArrayBuffer | Uint8Array): string {
   let s = '';
   for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);

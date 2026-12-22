@@ -23,6 +23,13 @@ bucket_name = "open-igc"
 binding = "FLIGHT_QUEUE"
 queue = "flight-processing"
 
+# Sends the emails of accounts: Pages can't have an email binding. The processor must be
+# deployed first, with its Mailer entry point.
+[[services]]
+binding = "MAILER"
+service = "open-igc-processor"
+entrypoint = "Mailer"
+
 # Non-secret vars. Leave R2_PUBLIC_URL empty in dev (download falls back to the /f/[id]
 # route which streams from the bucket binding). In production set it to the bucket's
 # public custom domain, e.g. "https://files.example.org", so downloads link straight to R2.

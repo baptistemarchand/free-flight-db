@@ -92,6 +92,6 @@ first build downloads every flight (~15 GB); the next ones only the new flights.
 
 A flight is personal data, with or without a name. Uploads are anonymized by default
 (`?named=1` in the API to keep the name). Pilots ask for removals by email, or delete the
-flights they uploaded while signed in from their account (optional, passkeys only).
+flights they uploaded while signed in from their account (optional, email and password).
 
 See [docs/gdpr.md](docs/gdpr.md) for the record of processing.

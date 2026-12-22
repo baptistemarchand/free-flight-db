@@ -1,209 +1,123 @@
 /**
- * Passkey sign-in (WebAuthn) and sessions, Worker side. No dependency: WebCrypto does the
- * signatures, and the browser hands over the public key as SubjectPublicKeyInfo
- * (`getPublicKey()`), so the server never decodes CBOR.
+ * Email and password sign-in, and sessions. Worker side only.
  *
- * Attestation is `none`: we don't care which authenticator made a key, only that the same
- * key signs later. So registration checks the client data, the authenticator data's
- * rpIdHash and flags, and that the key imports. Sign-in checks the same plus the signature.
- * The challenges live in D1 and are single-use (`takeChallenge`), so a response can't be
- * replayed.
+ * The password is chosen after clicking a link sent to the address, never before: with the
+ * password asked at sign-up, someone could sign up with another person's address and know
+ * the password of the account that person then confirms. It also makes a sign-up and a
+ * forgotten password the same flow.
  */
+import { scrypt, timingSafeEqual } from 'node:crypto';
 import type { Cookies } from '@sveltejs/kit';
 import type { D1Database } from '@cloudflare/workers-types';
 import { b64url, fromB64url } from '$lib/b64url';
-import { createSession, deleteSession, getSessionUser, type StoredPasskey } from '$lib/db';
+import { createSession, deleteSession, getSessionUser, hitRateLimit } from '$lib/db';
 
 export const SESSION_COOKIE = 'session';
 /** Chrome caps a cookie's lifetime at 400 days. */
 export const SESSION_TTL_S = 365 * 86400;
 
-/** COSE algorithm ids we accept, in the order the browser should prefer them. */
-export const COSE_ALGORITHMS = [-7, -8, -257] as const;
-type CoseAlgorithm = (typeof COSE_ALGORITHMS)[number];
+export const PASSWORD_MIN = 10;
+/** Bounds the work an oversized field can cost. */
+export const PASSWORD_MAX = 200;
 
-const IMPORT_PARAMS: Record<CoseAlgorithm, EcKeyImportParams | RsaHashedImportParams | Algorithm> = {
-  [-7]: { name: 'ECDSA', namedCurve: 'P-256' },
-  [-8]: { name: 'Ed25519' },
-  [-257]: { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-};
-const VERIFY_PARAMS: Record<CoseAlgorithm, EcdsaParams | Algorithm> = {
-  [-7]: { name: 'ECDSA', hash: 'SHA-256' },
-  [-8]: { name: 'Ed25519' },
-  [-257]: { name: 'RSASSA-PKCS1-v1_5' },
-};
-
-/** Authenticator data flags: user present, user verified, attested credential data. */
-const FLAG_UP = 0x01;
-const FLAG_UV = 0x04;
-const FLAG_AT = 0x40;
-
-/** The site the passkeys belong to: its host name, and the origin the browser reports. */
-export interface RelyingParty {
-  id: string;
-  origin: string;
-}
-
-export function relyingParty(url: URL): RelyingParty {
-  return { id: url.hostname, origin: url.origin };
-}
+/** One of OWASP's equivalent scrypt settings, picked for its memory: 16 MB of the Worker's 128. */
+const SCRYPT = { N: 2 ** 14, r: 8, p: 5 };
+const HASH_BYTES = 32;
 
 export function nowS(): number {
   return Math.floor(Date.now() / 1000);
 }
 
-/** Random base64url string: challenges, session tokens. */
+/** Random base64url string: session and email link tokens. */
 export function randomToken(bytes = 32): string {
   return b64url(crypto.getRandomValues(new Uint8Array(bytes)));
 }
 
-/** A new account id, also the WebAuthn user handle. 128 bits, so a collision is not a concern. */
+/** A new account id. 128 bits, so a collision is not a concern. */
 export function newUserId(): string {
   return randomToken(16);
 }
 
-/** What the passkey manager lists the account as. We hold no name, so the creation day tells accounts apart. */
-export function accountLabel(createdAt: number): string {
-  return `Free Flight Database, ${new Date(createdAt * 1000).toISOString().slice(0, 10)}`;
+export async function sha256Hex(s: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function sha256(data: Uint8Array<ArrayBuffer> | string): Promise<Uint8Array<ArrayBuffer>> {
-  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+/** The address as stored and compared, null when it can't be one. The link is the real check. */
+export function normalizeEmail(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const email = v.trim().toLowerCase();
+  return email.length <= 254 && /^[^\s@<>",;:()[\]\\]+@[^\s@<>",;:()[\]\\]+\.[^\s@<>",;:()[\]\\.]+$/.test(email)
+    ? email
+    : null;
 }
 
-async function sha256Hex(s: string): Promise<string> {
-  return [...(await sha256(s))].map((b) => b.toString(16).padStart(2, '0')).join('');
+/** Why a new password is refused, null when it is fine. Length only, as NIST recommends. */
+export function passwordProblem(password: unknown): string | null {
+  if (typeof password !== 'string' || password.length < PASSWORD_MIN)
+    return `Use at least ${PASSWORD_MIN} characters for the password.`;
+  if (password.length > PASSWORD_MAX) return `Use at most ${PASSWORD_MAX} characters for the password.`;
+  return null;
 }
 
-function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((v, i) => v === b[i]);
+function derive(password: string, salt: Uint8Array, p: typeof SCRYPT): Promise<Uint8Array> {
+  return new Promise((resolve, reject) =>
+    // NFKC: the same accented password can be typed as different code points.
+    scrypt(password.normalize('NFKC'), salt, HASH_BYTES, { ...p, maxmem: 64 * 1024 * 1024 }, (e, key) =>
+      e ? reject(e) : resolve(key),
+    ),
+  );
 }
 
-function isObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null;
-}
-
-/** A base64url field of the request body, bounded so junk can't cost much. */
-function bytesField(o: Record<string, unknown>, key: string, maxChars = 4096): Uint8Array<ArrayBuffer> | null {
-  const v = o[key];
-  return typeof v === 'string' && v.length <= maxChars ? fromB64url(v) : null;
-}
-
-/** The client data's challenge, once its type and origin match. */
-function checkClientData(bytes: Uint8Array, type: 'webauthn.create' | 'webauthn.get', rp: RelyingParty): string | null {
-  let cd: unknown;
-  try {
-    cd = JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    return null;
-  }
-  if (!isObject(cd) || cd.type !== type || cd.origin !== rp.origin || cd.crossOrigin === true) return null;
-  return typeof cd.challenge === 'string' ? cd.challenge : null;
-}
-
-/** rpIdHash and flags. User verification is required: the passkey is the only factor. */
-async function checkAuthenticatorData(authData: Uint8Array, rp: RelyingParty, flags: number): Promise<boolean> {
-  if (authData.length < 37) return false;
-  if (!equalBytes(authData.subarray(0, 32), await sha256(rp.id))) return false;
-  const need = FLAG_UP | FLAG_UV | flags;
-  return (authData[32] & need) === need;
-}
-
-/** The credential id inside a registration's attested credential data, after the AAGUID. */
-function attestedCredentialId(authData: Uint8Array): Uint8Array | null {
-  if (authData.length < 55) return null;
-  const len = (authData[53] << 8) | authData[54];
-  return authData.length >= 55 + len ? authData.subarray(55, 55 + len) : null;
-}
-
-function isCoseAlgorithm(v: unknown): v is CoseAlgorithm {
-  return (COSE_ALGORITHMS as readonly unknown[]).includes(v);
-}
-
-async function importKey(spki: Uint8Array<ArrayBuffer>, alg: CoseAlgorithm): Promise<CryptoKey | null> {
-  try {
-    return await crypto.subtle.importKey('spki', spki, IMPORT_PARAMS[alg], false, ['verify']);
-  } catch {
-    return null;
-  }
-}
-
-/** ECDSA signatures come DER-encoded; WebCrypto wants r and s side by side, 32 bytes each. */
-function derToRaw(der: Uint8Array): Uint8Array<ArrayBuffer> | null {
-  if (der[0] !== 0x30) return null;
-  let i = der[1] & 0x80 ? 2 + (der[1] & 0x7f) : 2;
-  const out = new Uint8Array(64);
-  for (let n = 0; n < 2; n++) {
-    if (der[i] !== 0x02) return null;
-    const len = der[i + 1];
-    let v = der.subarray(i + 2, i + 2 + len);
-    i += 2 + len;
-    while (v.length > 32 && v[0] === 0) v = v.subarray(1);
-    if (v.length > 32) return null;
-    out.set(v, n * 32 + 32 - v.length);
-  }
-  return out;
-}
-
-export interface VerifiedRegistration {
-  challenge: string;
-  credentialId: string;
-  publicKey: Uint8Array<ArrayBuffer>;
-  algorithm: CoseAlgorithm;
+export async function hashPassword(password: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const { N, r, p } = SCRYPT;
+  return `scrypt$${N}$${r}$${p}$${b64url(salt)}$${b64url(await derive(password, salt, SCRYPT))}`;
 }
 
 /**
- * Check a registration as `passkey.ts` sends it. Null for anything wrong. The caller still
- * has to consume the returned challenge, which says which account the passkey joins.
+ * Check a password. Without a stored hash it does the same work and fails, so that the
+ * answer's timing doesn't tell whether an address has an account.
  */
-export async function verifyRegistration(body: unknown, rp: RelyingParty): Promise<VerifiedRegistration | null> {
-  if (!isObject(body)) return null;
-  const id = bytesField(body, 'id');
-  const clientData = bytesField(body, 'clientDataJSON');
-  const authData = bytesField(body, 'authenticatorData');
-  const publicKey = bytesField(body, 'publicKey');
-  const algorithm = body.publicKeyAlgorithm;
-  if (!id || !clientData || !authData || !publicKey || !isCoseAlgorithm(algorithm)) return null;
+export async function verifyPassword(password: unknown, stored: string | null | undefined): Promise<boolean> {
+  if (typeof password !== 'string' || password.length > PASSWORD_MAX) return false;
+  const [scheme, N, r, p, salt, hash] = (stored ?? '').split('$');
+  const saltBytes = fromB64url(salt ?? '');
+  const hashBytes = fromB64url(hash ?? '');
+  if (scheme !== 'scrypt' || !saltBytes || hashBytes?.length !== HASH_BYTES) {
+    await derive(password, new Uint8Array(16), SCRYPT);
+    return false;
+  }
+  return timingSafeEqual(await derive(password, saltBytes, { N: Number(N), r: Number(r), p: Number(p) }), hashBytes);
+}
 
-  const challenge = checkClientData(clientData, 'webauthn.create', rp);
-  if (!challenge || !(await checkAuthenticatorData(authData, rp, FLAG_AT))) return null;
-  const attested = attestedCredentialId(authData);
-  if (!attested || !equalBytes(attested, id)) return null;
-  if (!(await importKey(publicKey, algorithm))) return null;
-  return { challenge, credentialId: b64url(id), publicKey, algorithm };
+/** Count an attempt against each limit; false once any is exceeded. Keys are hashed before they are stored. */
+async function withinLimits(db: D1Database, limits: { key: string; max: number; windowS: number }[]): Promise<boolean> {
+  const counts = await Promise.all(
+    limits.map(async (l) => hitRateLimit(db, await sha256Hex(l.key), l.windowS, nowS())),
+  );
+  return counts.every((count, i) => count <= limits[i].max);
 }
 
 /**
- * Check a sign-in against the stored passkey `lookup` finds. Returns the account and the
- * challenge, which the caller still has to consume.
+ * Before each password check. The tight limit covers one address from one IP, so that a
+ * stranger's guesses don't lock the owner out; the loose ones slow down guessing spread over
+ * many addresses or many IPs. A link by email still opens the account past them.
  */
-export async function verifyAssertion(
-  body: unknown,
-  rp: RelyingParty,
-  lookup: (id: string) => Promise<StoredPasskey | null>,
-): Promise<{ userId: string; challenge: string } | null> {
-  if (!isObject(body)) return null;
-  const id = bytesField(body, 'id');
-  const clientData = bytesField(body, 'clientDataJSON');
-  const authData = bytesField(body, 'authenticatorData');
-  const signature = bytesField(body, 'signature');
-  if (!id || !clientData || !authData || !signature) return null;
+export function allowSignIn(db: D1Database, email: string, ip: string): Promise<boolean> {
+  return withinLimits(db, [
+    { key: `login|${ip}|${email}`, max: 10, windowS: 15 * 60 },
+    { key: `login-ip|${ip}`, max: 50, windowS: 15 * 60 },
+    { key: `login-email|${email}`, max: 100, windowS: 3600 },
+  ]);
+}
 
-  const challenge = checkClientData(clientData, 'webauthn.get', rp);
-  if (!challenge || !(await checkAuthenticatorData(authData, rp, 0))) return null;
-
-  const stored = await lookup(b64url(id));
-  if (!stored || !isCoseAlgorithm(stored.algorithm)) return null;
-  const key = await importKey(new Uint8Array(stored.public_key), stored.algorithm);
-  const sig = stored.algorithm === -7 ? derToRaw(signature) : signature;
-  if (!key || !sig) return null;
-
-  const signed = new Uint8Array(authData.length + 32);
-  signed.set(authData);
-  signed.set(await sha256(clientData), authData.length);
-  const ok = await crypto.subtle.verify(VERIFY_PARAMS[stored.algorithm], key, sig, signed);
-  return ok ? { userId: stored.user_id, challenge } : null;
+/** Before each email: anyone can type anyone's address. */
+export function allowEmail(db: D1Database, email: string, ip: string): Promise<boolean> {
+  return withinLimits(db, [
+    { key: `mail-ip|${ip}`, max: 10, windowS: 3600 },
+    { key: `mail|${email}`, max: 3, windowS: 3600 },
+  ]);
 }
 
 /** Sign the browser in: a random token in the cookie, its hash in D1. */
