@@ -132,8 +132,8 @@ dev` the adapter's platformProxy supplies them from local Miniflare (real SQLite
   - **`rate_limits` counts sign-ins and emails** per address and per IP, under hashed keys. Pages
     has no rate limit binding either.
   - scrypt runs at N=2^14, r=8, p=5: 16 MB each, because an isolate has 128 MB for all its requests.
-  - Accounts from before 0027 have a NULL email and can't sign in. `passkeys` and
-    `webauthn_challenges` are unused and can be dropped once those accounts are dealt with.
+  - `users.email` and `password_hash` are nullable only because 0027 added them to an existing
+    table: every account has both. Migration 0028 dropped the passkey tables.
   - **`flights.user_id` never leaves the server** but to its owner: it links an anonymous
     flight to a person. It is not in `Flight`/`FLIGHT_COLUMNS`, so not in the API or the
     zip, and **nothing selects `*` or `f.*` from flights**: `getFlight` and `searchFlights`
