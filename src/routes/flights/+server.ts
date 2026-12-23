@@ -27,6 +27,25 @@ const SELECTABLE_FIELDS = [...FLIGHT_COLUMNS, 'url'] as const;
 const ALL_FIELDS = 'all';
 
 /**
+ * Lets pages of other sites upload and read the answer. Never add
+ * `Access-Control-Allow-Credentials`: without it, another site can't upload with a
+ * visitor's session, which would link the flight to their account.
+ */
+const CORS_HEADERS = { 'Access-Control-Allow-Origin': '*' };
+
+/** Preflight of a cross-origin POST, which its `Content-Type` always triggers. */
+export const OPTIONS: RequestHandler = () =>
+  new Response(null, {
+    status: 204,
+    headers: {
+      ...CORS_HEADERS,
+      'Access-Control-Allow-Methods': 'POST',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Max-Age': '86400',
+    },
+  });
+
+/**
  * Public JSON API: returns one page of flights, newest first.
  *
  * `limit` (default & max 1000) and `offset` (default 0) come from the query string
@@ -105,16 +124,24 @@ export const GET: RequestHandler = async ({ platform, url }) => {
  * when names were the default, still wins over it. No auth — this endpoint is for scripts.
  * A session cookie, which the upload page sends, links the flight to the signed-in account.
  *
+ * Pages of other sites can call it too (CORS), always signed out. Return errors rather than
+ * throwing them: SvelteKit's `error()` would drop the CORS header and hide the message.
+ *
  * Responds 201 with the flight row plus `url`. Re-uploads are refused: 409 with `error`
  * and the existing flight's `id` and `url` when the same track is already stored (dedup
  * by `track_hash`, its GPS fixes), 400 for junk. A new flight starts
  * unprocessed (`processed_at: null`); glitch checks and XC scores follow asynchronously.
  */
 export const POST: RequestHandler = async ({ request, platform, url, locals }) => {
-  if (!platform?.env) throw error(503, 'Storage unavailable');
+  if (!platform?.env) return json({ message: 'Storage unavailable' }, { status: 503, headers: CORS_HEADERS });
 
   const buf = await request.arrayBuffer();
-  if (buf.byteLength === 0) throw error(400, 'Empty request body — send the .igc file as the body.');
+  if (buf.byteLength === 0) {
+    return json(
+      { message: 'Empty request body — send the .igc file as the body.' },
+      { status: 400, headers: CORS_HEADERS },
+    );
+  }
 
   const anonymous = url.searchParams.get('named') !== '1' || url.searchParams.has('anonymous');
   const claimedHeader = request.headers.get(METADATA_HEADER);
@@ -123,7 +150,7 @@ export const POST: RequestHandler = async ({ request, platform, url, locals }) =
     try {
       claimedMetadata = JSON.parse(decodeURIComponent(claimedHeader));
     } catch {
-      return json({ error: `Malformed ${METADATA_HEADER} header.` }, { status: 400 });
+      return json({ error: `Malformed ${METADATA_HEADER} header.` }, { status: 400, headers: CORS_HEADERS });
     }
   }
   const result = await ingestIgc(platform.env, buf, {
@@ -137,13 +164,16 @@ export const POST: RequestHandler = async ({ request, platform, url, locals }) =
   if (!result.ok) {
     if (result.existingId) {
       const id = result.existingId;
-      return json({ error: result.error, id, url: fileUrl({ id }, platform.env, url.origin) }, { status: 409 });
+      return json(
+        { error: result.error, id, url: fileUrl({ id }, platform.env, url.origin) },
+        { status: 409, headers: CORS_HEADERS },
+      );
     }
-    return json({ error: result.error }, { status: 400 });
+    return json({ error: result.error }, { status: 400, headers: CORS_HEADERS });
   }
 
   return json(
     { ...coarsenTimes(result.flight), processed_at: null, url: fileUrl(result.flight, platform.env, url.origin) },
-    { status: 201 },
+    { status: 201, headers: CORS_HEADERS },
   );
 };

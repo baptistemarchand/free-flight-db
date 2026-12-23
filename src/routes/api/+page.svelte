@@ -257,6 +257,11 @@ curl "{`${origin}/flights?fields=all&limit=10`}"</code
   <code class="font-mono">?named=1</code> to publish the file unchanged, with the pilot's name: only do it if the pilot agreed.
 </p>
 
+<p class="my-4 leading-relaxed">
+  Web pages on other sites can call it too (CORS is enabled). Send the file with
+  <code class="font-mono">Content-Type: application/octet-stream</code> and without credentials.
+</p>
+
 <h3 class="mt-8 mb-3 text-base font-semibold">Example</h3>
 
 <pre class="my-5 overflow-x-auto rounded-lg border border-gray-200 bg-gray-50 p-5"><code
